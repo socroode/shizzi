@@ -69,7 +69,7 @@ internal fun BackupControls(onMessage: (String) -> Unit) {
             } catch (_: Exception) {
                 onMessage("Transfert impossible. Vérifiez l’arrêt du partage, le fichier, l’espace libre et le mot de passe.")
             } finally {
-                secret.fill('\\u0000')
+                secret.fill(0.toChar())
                 busy = false
             }
         }

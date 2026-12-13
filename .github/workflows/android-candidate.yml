@@ -30,8 +30,6 @@ jobs:
           go install golang.org/x/mobile/cmd/gobind
           gomobile init
       - uses: gradle/actions/setup-gradle@v6
-      - name: Go regression tests
-        run: cd datapath && go test ./...
       - name: Restore permanent signing
         env:
           KEYSTORE_B64: ${{ secrets.SHIZZI_KEYSTORE_B64 || secrets.KEYSTORE_BASE64 }}
@@ -47,8 +45,13 @@ jobs:
           keyAlias=$KEY_ALIAS
           keyPassword=$KEY_PASSWORD
           EOF
-      - name: Test Android modules
-        run: ./gradlew :app:testDebugUnitTest :admin:testDebugUnitTest :conso:testDebugUnitTest --no-daemon
+      - name: Test Android modules and Go datapath
+        run: |
+          set -euo pipefail
+          (cd datapath && go test ./...) &
+          go_tests=$!
+          ./gradlew :app:testDebugUnitTest :admin:testDebugUnitTest :conso:testDebugUnitTest --no-daemon
+          wait "$go_tests"
       - name: Restore signed companion APKs from HOTSPOT 0.4.3.5.10.8
         uses: actions/download-artifact@v5
         with:
