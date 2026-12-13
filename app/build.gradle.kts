@@ -108,8 +108,8 @@ android {
 
         minSdk = 30
         targetSdk = 35
-        versionCode = 47
-        versionName = "0.4.3.5.10.9"
+        versionCode = 48
+        versionName = "0.4.3.5.10.10"
 
         buildConfigField("int", "SERVICE_BUILD_ID", "${sourceFingerprint(projectDir)}")
 

@@ -718,6 +718,13 @@ class CybercafeStore internal constructor(private val preferences: SharedPrefere
         return outcome
     }
 
+    @Synchronized
+    internal fun restorePortable(value: CybercafeState) {
+        // Live datapath epochs cannot be reused after a migration.
+        usageCheckpoint = "{}"
+        persist(value)
+    }
+
     private fun persist(value: CybercafeState) {
         writeToDisk(value)
         mutableState.value = value
@@ -1018,7 +1025,7 @@ internal fun decodeCybercafeState(raw: String?): CybercafeState {
     return CybercafeState(
         cameras = cameras,
         schemaVersion = 5,
-        offers = if (offers.isEmpty()) defaultOffers() else offers,
+        offers = if (offers.isEmpty() && !(root.optInt("schemaVersion") == 5 && root.optJSONArray("offers")?.length() == 0)) defaultOffers() else offers,
         accounts = accounts,
         vouchers = vouchers,
         mediaOffers = mediaOffers,

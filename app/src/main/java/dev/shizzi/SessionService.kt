@@ -71,6 +71,7 @@ class SessionService : Service() {
 
     override fun onCreate() {
         super.onCreate()
+        synchronized((application as App).cybercafeStore) { liveService = this }
         controller.onSessionLost = {
             scope.launch { recoverSession("service privilégié perdu (Shizuku)") }
         }
@@ -86,7 +87,6 @@ class SessionService : Service() {
                 "admin file transfer backend ready on 127.0.0.1:${AdminFileTransferServer.PORT}",
             )
         }
-        liveService = this
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -578,7 +578,7 @@ class SessionService : Service() {
 
         val liveState: StateFlow<SessionUiState> = sessionState.asStateFlow()
 
-        private var liveService: SessionService? = null
+        @Volatile private var liveService: SessionService? = null
 
         val isRunning: Boolean get() = liveService != null
 
