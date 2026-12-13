@@ -143,6 +143,9 @@ private fun RemoteAdminEditor(
     var username by remember(current.username) { mutableStateOf(current.username) }
     var password by remember { mutableStateOf("") }
 
+    BackupControls(onMessage)
+    Text("Admin Web · https://192.0.2.1/admin")
+    Text("Vérifiez l’empreinte SHA-256 du certificat avant de saisir vos identifiants.")
     SectionTitle("Shizzi Admin à distance")
     val fingerprint = remember { runCatching { App.instance.portalTlsStore.fingerprint().chunked(8).joinToString(" ") }.getOrDefault("Identité indisponible") }
     Text("Code de sécurité du routeur : $fingerprint", color = ShizziTheme.colors.onSurfaceMuted)

@@ -335,6 +335,9 @@ class MessagingStore(private val file: File) {
         }
     }
 
+    internal fun validSnapshot(root: JSONObject): Boolean =
+        BackupFormat.equivalent(root, encode(decode(root)))
+
     private fun load(): MessagingState {
         if (!file.isFile) return MessagingState()
         return runCatching { decode(JSONObject(file.readText())) }

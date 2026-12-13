@@ -69,3 +69,41 @@ func TestAdminWebDoesNotClaimExistingRoutes(t *testing.T) {
 		if serveAdminWeb(nil, req) { t.Fatalf("claimed existing route %s", path) }
 	}
 }
+
+func TestAdminWebOfflineAndRevocation(t *testing.T) {
+	m := newTrafficManager()
+	m.adminConfig.Enabled = true
+	m.requireSecureAdmin = true
+	m.upstreamAvailable = false
+	done := make(chan struct{})
+	m.adminSessions["web"] = &adminSession{Token: "web", IP: phoneA, LastSeenMillis: time.Now().UnixMilli(), done: done}
+	check := func(method, path, origin string, status int) {
+		t.Helper()
+		req, err := http.NewRequest(method, "https://"+portalIP+"/api/v1/admin/"+path, nil)
+		if err != nil { t.Fatal(err) }
+		req.TLS = &tls.ConnectionState{}
+		req.Header.Set("Origin", origin)
+		req.Header.Set("X-Shizzi-Admin-Token", "web")
+		server, client := net.Pipe()
+		defer client.Close()
+		_ = client.SetDeadline(time.Now().Add(3*time.Second))
+		go func() {
+			defer server.Close()
+			m.serveAdminAPI(server, req, phoneA)
+		}()
+		resp, err := http.ReadResponse(bufio.NewReader(client), req)
+		if err != nil { t.Fatal(err) }
+		defer resp.Body.Close()
+		if _, err = io.Copy(io.Discard, resp.Body); err != nil { t.Fatal(err) }
+		if resp.StatusCode != status { t.Fatalf("%s got %d want %d", path, resp.StatusCode, status) }
+	}
+	check("GET", "state", "https://example.invalid", 403)
+	check("GET", "state", "https://"+portalIP, 200)
+	check("POST", "logout", "https://"+portalIP, 200)
+	select {
+	case <-done:
+	default:
+		t.Fatal("logout did not revoke the channel")
+	}
+	check("GET", "state", "https://"+portalIP, 401)
+}

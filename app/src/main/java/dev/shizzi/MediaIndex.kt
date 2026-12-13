@@ -28,6 +28,13 @@ object MediaIndex {
 
     private val cache = AtomicReference<Cache?>(null)
 
+    @Synchronized
+    internal fun invalidateAfterRestore(context: Context) {
+        cache.set(null)
+        val file = indexFile(context)
+        check(!file.exists() || file.delete())
+    }
+
     fun entries(context: Context, kind: MediaKind? = null): List<MediaEntry> {
         val all = load(context).entries
         return if (kind == null) all else all.filter { it.kind == kind }

@@ -26,3 +26,14 @@ jobs:
       - name: Go vet
         working-directory: datapath
         run: go vet ./...
+  browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v5
+      - run: |
+          python3 -m venv "$RUNNER_TEMP/browser"
+          source "$RUNNER_TEMP/browser/bin/activate"
+          pip install playwright==1.51.0
+          python scripts/test-admin-browser.py
+          node scripts/test-portal-proof.cjs

@@ -26,6 +26,7 @@ class App : Application() {
         // from both processes.
         if (Application.getProcessName().endsWith(":media")) return
 
+        PortableBackup(this).recover()
         SessionLog.useAppStorage(filesDir)
         applyStoredSettings()
 
