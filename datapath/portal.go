@@ -731,8 +731,12 @@ func (m *TrafficManager) serveAdminAPI(conn net.Conn, request *http.Request, cli
 	}
 
 	m.mu.Lock()
-	secureRequired := m.requireSecureAdmin
+	secureRequired := m.requireSecureAdmin || request.Header.Get("Origin") != ""
 	m.mu.Unlock()
+	if origin := request.Header.Get("Origin"); origin != "" && origin != "https://"+portalIP {
+		writeJSONStatus(conn, "403 Forbidden", map[string]any{"ok": false})
+		return true
+	}
 	if secureRequired && request.TLS == nil {
 		writeJSONStatus(conn, "426 Upgrade Required", map[string]any{"ok": false, "message": "Utilisez la version compatible de Shizzi Admin avec connexion sécurisée."})
 		return true
@@ -891,7 +895,13 @@ func (m *TrafficManager) serveAdminAPI(conn net.Conn, request *http.Request, cli
 			writeJSONStatus(conn, "401 Unauthorized", map[string]any{"ok": false})
 			return true
 		}
-		body, err := io.ReadAll(io.LimitReader(request.Body, 128*1024))
+		// 100,000 UTF-16 units may be escaped in a JSON command.
+		const maxCommand = 640 * 1024
+		body, err := io.ReadAll(io.LimitReader(request.Body, maxCommand+1))
+		if len(body) > maxCommand {
+			writeJSONStatus(conn, "413 Payload Too Large", map[string]any{"ok": false})
+			return true
+		}
 		if err != nil {
 			writeJSONStatus(conn, "400 Bad Request", map[string]any{"ok": false})
 			return true
@@ -915,6 +925,12 @@ func (m *TrafficManager) serveAdminAPI(conn net.Conn, request *http.Request, cli
 		}
 		id := randomHex(16)
 		m.mu.Lock()
+		// The session may have been revoked while the body was being read.
+		if _, valid := m.requireAdminTokenLocked(request, clientIP); !valid {
+			m.mu.Unlock()
+			writeJSONStatus(conn, "401 Unauthorized", map[string]any{"ok": false})
+			return true
+		}
 		if len(m.adminCommands) >= 64 || len(m.adminResults) >= 256 {
 			m.mu.Unlock()
 			writeJSONStatus(conn, "429 Too Many Requests", map[string]any{"ok": false})
