@@ -75,6 +75,8 @@ func TestAdminWebOfflineAndRevocation(t *testing.T) {
 	m.adminConfig.Enabled = true
 	m.requireSecureAdmin = true
 	m.upstreamAvailable = false
+	m.adminCommands = []AdminCommand{{Action: "account.pin", Params: []byte(`{"pin":"private-value"}`)}}
+	m.portalRechargeClaims = []PortalRechargeClaim{{SessionID: "private-id"}}
 	done := make(chan struct{})
 	m.adminSessions["web"] = &adminSession{Token: "web", IP: phoneA, LastSeenMillis: time.Now().UnixMilli(), done: done}
 	check := func(method, path, origin string, status int) {
@@ -94,7 +96,12 @@ func TestAdminWebOfflineAndRevocation(t *testing.T) {
 		resp, err := http.ReadResponse(bufio.NewReader(client), req)
 		if err != nil { t.Fatal(err) }
 		defer resp.Body.Close()
-		if _, err = io.Copy(io.Discard, resp.Body); err != nil { t.Fatal(err) }
+		body, err := io.ReadAll(resp.Body)
+		if err != nil { t.Fatal(err) }
+		if strings.Contains(string(body), "private-") || strings.Contains(string(body), "adminCommands") ||
+			strings.Contains(string(body), "portalRechargeClaims") {
+			t.Fatal("internal data exposed in Admin status")
+		}
 		if resp.StatusCode != status { t.Fatalf("%s got %d want %d", path, resp.StatusCode, status) }
 	}
 	check("GET", "state", "https://example.invalid", 403)

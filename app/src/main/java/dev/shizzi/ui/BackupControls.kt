@@ -21,6 +21,22 @@ internal fun BackupControls(onMessage: (String) -> Unit) {
     var pending by remember { mutableStateOf<Uri?>(null) }
     var busy by remember { mutableStateOf(false) }
     val app = App.instance
+    val certificate = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/pkix-cert")) { uri ->
+        if (uri != null) scope.launch {
+            try {
+                withContext(Dispatchers.IO) {
+                    val pem = app.portalTlsStore.identity().getString("certificatePem")
+                    val der = java.security.cert.CertificateFactory.getInstance("X.509")
+                        .generateCertificate(pem.byteInputStream()).encoded
+                    checkNotNull(app.contentResolver.openOutputStream(uri, "wt")).use { it.write(der) }
+                }
+                onMessage("Certificat public exporté. Comparez son empreinte avec celle du routeur.")
+            } catch (_: Exception) {
+                onMessage("Impossible d’exporter le certificat.")
+            }
+        }
+    }
+    Button(onClick = { certificate.launch("Shizzi-local.cer") }) { Text("Exporter le certificat public HTTPS") }
     fun transfer(uri: Uri, importing: Boolean) {
         if (busy || password.length < 12) return
         busy = true

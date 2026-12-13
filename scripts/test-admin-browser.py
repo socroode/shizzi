@@ -19,6 +19,13 @@ with sync_playwright() as p:
  t=b.new_page(viewport={'width':360,'height':800});t.set_default_timeout(15000);t.route('**/*',route);t.on('pageerror',lambda e:errors.append(e));t.on('dialog',lambda d:d.accept())
  t.goto('https://192.0.2.1/admin');t.fill('#username','admin');t.fill('#password','test');t.click('#signin');t.wait_for_selector('#accounts li');print(errors)
  t.get_by_text('Portail personnalisé',exact=True).click();t.get_by_text('Enregistrer le portail').click();t.wait_for_selector('#refresh:enabled');assert calls[-1]['params']==state['portal']
+ t.get_by_text('Modifier Data',exact=True).click()
+ form=t.locator('#offers form').last
+ form.get_by_label('Réception').fill('2.5')
+ form.get_by_label('Quota').fill('1.25')
+ form.get_by_text('Enregistrer').click()
+ t.wait_for_selector('#refresh:enabled')
+ assert calls[-1]['action']=='offer.upsert' and calls[-1]['params']['quotaBytes']==1250000000 and calls[-1]['params']['downloadBps']==2500000
  t.get_by_text('Média · 0 fichiers').click();t.get_by_text('Film · désactivé').click();t.locator('input[type=file]').set_input_files(dict(name='test.mp4',mimeType='video/mp4',buffer=data));t.get_by_text('Envoyer au routeur').click();t.wait_for_selector('#refresh:enabled');print(t.inner_text('#message'),errors);assert calls[-1]['sha256']==hashlib.sha256(data).hexdigest()
  t.click('#logout');t.wait_for_selector('#login');assert not t.inner_text('#controls') and not errors
  print('OK')

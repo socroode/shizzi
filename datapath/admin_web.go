@@ -43,7 +43,7 @@ const adminWebHTML = `<!doctype html>
 :root{color-scheme:light dark;font-family:system-ui,sans-serif}body{max-width:52rem;margin:2rem auto;padding:0 1rem}form,section{border:1px solid #8886;border-radius:12px;padding:1rem;margin:1rem 0}label,input,button{display:block;font:inherit}input{box-sizing:border-box;width:100%;padding:.7rem;margin:.4rem 0 1rem}button{padding:.6rem 1rem;margin:.5rem 0;cursor:pointer}button:disabled{opacity:.5}li{padding:.3rem 0;overflow-wrap:anywhere}#message{overflow-wrap:anywhere}small{opacity:.8}
 details{padding:.65rem;border-bottom:1px solid #8886}summary{font-weight:600;cursor:pointer}textarea,select{width:100%;box-sizing:border-box;padding:.6rem;font:inherit}pre{white-space:pre-wrap;overflow-wrap:anywhere}#message{position:sticky;top:0;background:Canvas;z-index:1;padding:.5rem}button{display:inline-block;margin:.3rem;border-radius:.5rem;border:1px solid #8889}
 </style></head><body>
-<h1>Shizzi Admin Web</h1><small>Administration locale · version de développement</small>
+<h1>Shizzi Admin Web</h1><small>Administration locale · 0.4.3.5.10.10 · Vérifiez le certificat avec le code de sécurité affiché sur le routeur.</small>
 <p id="message" role="status" aria-live="polite"></p>
 <form id="login" autocomplete="off">
 <label for="username">Identifiant administrateur</label><input id="username" required autocomplete="username">
@@ -67,7 +67,16 @@ details{padding:.65rem;border-bottom:1px solid #8886}summary{font-weight:600;cur
 const byId=id=>document.getElementById(id);
 const enc=new TextEncoder();
 const hex=b=>Array.from(new Uint8Array(b),n=>n.toString(16).padStart(2,'0')).join('');
-let token='',busy=false;
+let token='',busy=false,lastInteraction=Date.now();
+for(const event of ['pointerdown','keydown','input'])window.addEventListener(event,()=>{lastInteraction=Date.now();});
+setInterval(()=>{
+ if(!token||busy)return;
+ if(Date.now()-lastInteraction>=29*60000){signout().catch(()=>{});return;}
+ if(document.hidden||document.querySelector('details[open]')||document.activeElement?.matches('input,select,textarea')||
+    Array.from(document.querySelectorAll('#dashboard input')).some(el=>el.closest('form')&&!el.closest('details')&&el.id!=='adminUsername'&&el.value))return;
+ if(Date.now()-lastInteraction>120000)return;
+ setBusy(true);refresh().catch(e=>report(e.message)).finally(()=>setBusy(false));
+},30000);
 const report=s=>{byId('message').textContent=s;};
 function setBusy(v){busy=v;for(const b of document.querySelectorAll('button'))b.disabled=v;}
 function clearSession(){token='';byId('dashboard').hidden=true;byId('login').hidden=false;for(const id of ['controls','summary','accounts','editNumber','offers','vouchers','mediaOffers','mediaVouchers'])byId(id).replaceChildren();byId('router').textContent='Routeur';for(const form of ['accountCreate','accountEdit','credentials'])byId(form).reset();byId('password').value='';}
@@ -106,7 +115,7 @@ async function execute(action,params){
  if(busy||!token)return;
  setBusy(true);
  try{const result=await command(action,params);await refresh();report(result.message||'Commande confirmée.');}
- catch(e){report(e.message||'Résultat non confirmé. Actualisez avant de réessayer.');}
+ catch(e){report(action==='admin.credentials'&&!token?'Session fermée. Vérifiez les nouveaux identifiants en vous reconnectant.':e.message||'Résultat non confirmé. Actualisez avant de réessayer.');}
  finally{setBusy(false);}
 }
 function panel(parent,title){
@@ -121,20 +130,27 @@ function editor(parent,action,fields,initial={},fixed={},caption='Enregistrer',w
   if(Array.isArray(type))for(const item of type)el.add(new Option(item[1],item[0]));
   else if(type==='area'){el.rows=8;el.maxLength=100000;}
   else el.type=type;
-  if(type==='number'){el.min=min;el.max=['durationDays','priceXpf'].includes(key)?2147483647:Number.MAX_SAFE_INTEGER;}
+  const unit={downloadBps:1000000,uploadBps:1000000,quotaBytes:1000000000}[key]||1;
+  if(type==='number'){el.step=String(1/unit);el.min=min;el.max=['durationDays','priceXpf'].includes(key)?2147483647:Number.MAX_SAFE_INTEGER;}
   el.required=!['html','message','allowedAccounts'].includes(key);
   el.autocomplete='off';
-  if(initial[key]!=null)el.value=initial[key];
-  inputs.push([key,el]);l.append(el);f.append(l);
+  if(initial[key]!=null)el.value=unit===1?initial[key]:initial[key]/unit;
+  inputs.push([key,el,unit]);l.append(el);f.append(l);
  }
  const submit=document.createElement('button');submit.textContent=caption;submit.disabled=busy;f.append(submit);
  f.onsubmit=e=>{
   e.preventDefault();if(busy||!token)return;
   const data={...fixed};
-  for(const [key,el] of inputs){
+  for(const [key,el,unit] of inputs){
    const v=el.value;
-   data[key]=el.type==='number'?el.valueAsNumber:key==='allowedAccounts'?v.split(/[,\s]+/).filter(Boolean):key==='html'&&v===initial.html?.replace(/\r\n?/g,'\n')?initial.html:v;
+   data[key]=el.type==='number'?Math.round(el.valueAsNumber*unit):key==='allowedAccounts'?v.split(/[,\s]+/).filter(Boolean):key==='html'&&v===initial.html?.replace(/\r\n?/g,'\n')?initial.html:v;
    if(el.type==='password')el.value='';
+  }
+  if(action==='offer.upsert'){
+   if(data.kind!=='DATA')data.quotaBytes=0;
+   if(data.kind==='DATA_EXTENSION')data.downloadBps=data.uploadBps=0;
+   if(data.kind==='DATA'&&!data.quotaBytes){report('Saisissez un volume DATA positif.');return;}
+   if(![data.downloadBps,data.uploadBps,data.quotaBytes].every(Number.isSafeInteger)){report('Valeur hors limites.');return;}
   }
   if(warning&&!confirm(warning))return;
   execute(action,data);
@@ -144,11 +160,12 @@ function editor(parent,action,fields,initial={},fixed={},caption='Enregistrer',w
 function planEditor(root,media,plan){
  const prefix=media?'media.':'',p=plan||{};
  const fields=[['name','Nom'],['priceXpf','Prix (F CFP)','number']];
+ if(!plan)fields.unshift(['id','Identifiant unique']);
  if(media)fields.push(['durationMinutes','Durée (minutes)','number',1]);
  else fields.push(['kind','Type',[['DATA','DATA'],['UNLIMITED','Illimité'],['DATA_EXTENSION','Prolongation DATA']]],
- ['durationDays','Durée (jours)','number',1],['downloadBps','Réception (bit/s)','number'],['uploadBps','Envoi (bit/s)','number'],['quotaBytes','Quota DATA (octets)','number']);
+ ['durationDays','Durée (jours)','number',1],['downloadBps','Réception (Mbit/s)','number'],['uploadBps','Envoi (Mbit/s)','number'],['quotaBytes','Quota DATA (Go)','number']);
  editor(panel(root,plan?'Modifier '+p.name:'Créer une offre '+(media?'média':'Internet')),prefix+'offer.upsert',fields,
- {downloadBps:0,uploadBps:0,quotaBytes:0,...p},{id:p.id||hex(crypto.getRandomValues(new Uint8Array(12)))});
+ {downloadBps:2000000,uploadBps:1000000,quotaBytes:12000000000,...p},plan?{id:p.id}:{},'Enregistrer','Créer ou remplacer cette offre ?');
  if(plan)button(root,'Supprimer',()=>{if(confirm('Supprimer '+p.name+' ?'))execute(prefix+'offer.delete',{id:p.id});});
 }
 async function browse(root,id,parentUri=''){
@@ -230,13 +247,19 @@ function controls(state,traffic){
  }
  if(typeof state.portal?.html==='string')editor(panel(root,'Portail personnalisé'),'portal.set',
  [['title','Titre'],['message','Message'],['html','HTML personnalisé','area']],state.portal,{},'Enregistrer le portail','Confirmer le remplacement du portail ?');
- const info=panel(root,'État détaillé du routeur');
+ const diag=panel(root,'Diagnostic réseau et média');
+ for(const [label,n] of [['Envoi',traffic.totalUpBytes],['Réception',traffic.totalDownBytes],['DNS non attribué',traffic.unattributedDnsBytes]])line(diag,label+' · '+(n??0)+' octets');
+ for(const event of traffic.mediaDiagnostics||[])line(diag,new Date(event.atMillis).toLocaleString('fr-FR')+' · '+event.clientIp+' · '+event.path+' · '+event.result);
+ const info=panel(diag,'État détaillé du routeur');
  const pre=document.createElement('pre');pre.textContent=JSON.stringify({...state,portal:undefined,traffic},null,2);info.append(pre);
 }
-function accountTools(li,a,state){
+function accountTools(li,a,state,traffic){
  const number=a.number,d=panel(li,'Solde et recharges · '+a.dataBalanceBytes+' octets');
  for(const [key,label] of [['dataValidUntilMillis','DATA'],['unlimitedUntilMillis','Illimité'],['mediaUntilMillis','Média']])
   if(a[key])line(d,label+' jusqu’au '+new Date(a[key]).toLocaleString('fr-FR'));
+ for(const s of traffic.portalAuthorizations||[])if(s.accountNumber===number){
+  line(d,s.ip+' · '+s.presence+' · ↓ '+s.downloadBps/1e6+' / ↑ '+s.uploadBps/1e6+' Mbit/s · '+s.sessionDataUsedBytes+' octets DATA');
+ }
  if(a.cameraMac)button(d,'Retirer la caméra '+a.cameraMac,()=>execute('camera.remove',{number}));
  editor(d,'account.coupon.redeem',[['code','Code Internet ou média']],{},{number},'Utiliser','Appliquer ce code au compte '+number+' ?');
  for(const [plans,action,label] of [[state.offers,'account.coupon.issue','Internet'],[state.mediaOffers,'account.coupon.media.issue','Média']])
@@ -273,7 +296,7 @@ async function refresh(){
   if(Array.isArray(state.accounts))for(const a of state.accounts){if(!a||!a.number)continue;
     const number=String(a.number),enabled=!!a.enabled;
     const li=line(accounts,number+' · '+String(a.name??'')+' · '+(enabled?'actif':'désactivé'));
-    accountTools(li,a,state);
+    accountTools(li,a,state,traffic);
     const option=document.createElement('option');option.value=number;option.textContent=number+' · '+String(a.name??'');selector.append(option);
     button(li,enabled?'Suspendre':'Activer',()=>execute('account.enable',{number,enabled:!enabled}));
     button(li,'Déconnecter',()=>execute('account.disconnect',{number}));

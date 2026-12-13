@@ -877,8 +877,11 @@ func (m *TrafficManager) serveAdminAPI(conn net.Conn, request *http.Request, cli
 		}
 		var stateValue any
 		_ = json.Unmarshal(state, &stateValue)
-		var trafficValue any
+		// Only the internal Android dispatcher may see queued credentials and claim IDs.
+		var trafficValue map[string]json.RawMessage
 		_ = json.Unmarshal([]byte(m.statsJSON()), &trafficValue)
+		delete(trafficValue, "adminCommands")
+		delete(trafficValue, "portalRechargeClaims")
 		writeJSONStatus(conn, "200 OK", map[string]any{
 			"ok":         true,
 			"routerName": routerName,

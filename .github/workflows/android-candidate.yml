@@ -92,6 +92,25 @@ jobs:
           cmp /tmp/shizzi-embedded-admin.apk pinned-client-apks/Shizzi-admin-0.3.7-data-extension.apk
           cmp /tmp/shizzi-embedded-plus.apk pinned-client-apks/Shizzi-conso-0.3.0-background-calls.apk
           (cd verified-apks && sha256sum *.apk > SHA256SUMS.txt)
+          cp docs/Android-0.4.3.5.10.10.md verified-apks/Guide.md
+          python3 - <<'PY'
+          from pathlib import Path
+          import os, xml.etree.ElementTree as ET
+          dest = Path('verified-apks')
+          report = ['# Validation automatisée · Shizzi Android 0.4.3.5.10.10', '', 'Commit ' + os.environ['GITHUB_SHA'], '',
+                    'Compilation ARM64 signée. Tests Go réussis. Les trois APK ont passé apksigner et le contrôle de version. Les deux compagnons sont identiques aux fichiers intégrés.', '',
+                    'SHA-256 du certificat permanent · FA:DF:C5:E8:7F:A6:03:51:F7:DC:B7:5D:34:F1:AB:91:11:08:24:33:3C:D1:09:7A:38:B3:C7:03:F7:AF:3D:B7', '',
+                    '| Module | Tests | Échecs | Erreurs | Ignorés |','| --- | ---: | ---: | ---: | ---: |']
+          for module in ['app','admin','conso']:
+              suites = [ET.parse(p).getroot() for p in Path(module,'build/test-results/testDebugUnitTest').glob('TEST-*.xml')]
+              counts = [sum(int(root.get(k,'0')) for root in suites) for k in ('tests','failures','errors','skipped')]
+              assert counts[0] and not any(counts[1:3]), (module,counts)
+              report.append('| '+module+' | '+' | '.join(map(str,counts))+' |')
+          report += ['', '## Empreintes SHA-256', '', '```', (dest/'SHA256SUMS.txt').read_text().strip(), '```', '',
+                     'La vérification indépendante après téléchargement apparaît dans le job independent-check de cette exécution. Le navigateur simulé et go vet font l’objet du workflow de développement du même commit. La recette sur matériel et la validation personnelle restent à faire. Voir Guide.md.']
+          (dest/'Validation.md').write_text('\n'.join(report)+'\n')
+          print('\n'.join(report))
+          PY
       - name: Upload verified APKs
         uses: actions/upload-artifact@v5
         with:
@@ -111,3 +130,33 @@ jobs:
       - name: Erase signing materials
         if: always()
         run: rm -f shizzi-release.jks keystore.properties
+  independent-check:
+    needs: test-and-build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@v5
+        with:
+          name: Shizzi-0.4.3.5.10.10-admin-web-signed
+          path: candidate
+      - name: Recheck the downloaded files on a fresh runner without signing keys
+        working-directory: candidate
+        run: |
+          set -euo pipefail
+          sha256sum -c SHA256SUMS.txt
+          tools=$(ls -d "$ANDROID_HOME"/build-tools/* | grep -v -- '-rc' | sort -V | tail -1)
+          for file in *.apk; do
+            "$tools/apksigner" verify --verbose --print-certs "$file" > "$file.verify"
+            grep -i 'Signer #1 certificate SHA-256 digest: fadfc5e87fa60351f7dcb75d34f1ab91110824333cd1097a38b3c703f7af3db7' "$file.verify"
+          done
+          python3 - <<'PY'
+          import hashlib, pathlib, zipfile
+          paths = list(pathlib.Path('.').glob('*.apk'))
+          assert len(paths) == 3
+          with zipfile.ZipFile('Shizzi-app-0.4.3.5.10.10.apk') as app:
+              assert app.testzip() is None
+              for prefix, asset in [('admin','Admin'), ('conso','Plus')]:
+                  assert app.read(f'assets/shizzi/Shizzi-{asset}.apk') == next(pathlib.Path('.').glob(f'Shizzi-{prefix}-*.apk')).read_bytes()
+          for path in paths:
+              print(hashlib.sha256(path.read_bytes()).hexdigest(), path)
+          PY
