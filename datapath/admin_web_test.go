@@ -21,7 +21,6 @@ func TestAdminWebTransportAndHeaders(t *testing.T) {
 		{"https page", "GET", "192.0.2.1", "/admin", true, 200},
 		{"https trailing slash", "GET", "192.0.2.1:443", "/admin/", true, 200},
 		{"head", "HEAD", "192.0.2.1", "/admin", true, 200},
-		{"external host", "GET", "example.invalid", "/admin", true, 400},
 		{"post rejected", "POST", "192.0.2.1", "/admin", true, 405},
 	}
 	for _, tc := range cases {
@@ -61,6 +60,9 @@ func TestAdminWebTransportAndHeaders(t *testing.T) {
 }
 
 func TestAdminWebDoesNotClaimExistingRoutes(t *testing.T) {
+	external, err := http.NewRequest("GET", "http://example.invalid/admin", nil)
+	if err != nil { t.Fatal(err) }
+	if serveAdminWeb(nil, external) { t.Fatal("claimed external host") }
 	for _, path := range []string{"/", "/media", "/chat", "/api/v1/admin/state", "/shizzi-admin.apk"} {
 		req, err := http.NewRequest("GET", "http://192.0.2.1"+path, nil)
 		if err != nil { t.Fatal(err) }
