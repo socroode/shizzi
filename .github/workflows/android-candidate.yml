@@ -138,6 +138,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
       - uses: actions/download-artifact@v5
         with:
           name: Shizzi-0.4.3.5.10.10-admin-web-signed
@@ -149,8 +153,9 @@ jobs:
           sha256sum -c SHA256SUMS.txt
           tools=$(ls -d "$ANDROID_HOME"/build-tools/* | grep -v -- '-rc' | sort -V | tail -1)
           for file in *.apk; do
-            "$tools/apksigner" verify --verbose --print-certs "$file" > "$file.verify"
-            grep -i 'Signer #1 certificate SHA-256 digest: fadfc5e87fa60351f7dcb75d34f1ab91110824333cd1097a38b3c703f7af3db7' "$file.verify"
+            "$tools/apksigner" verify --print-certs "$file" | tee "$file.verify"
+            cert=$(sed -n 's/^.*certificate SHA-256 digest: //p' "$file.verify" | head -1 | tr '[:upper:]' '[:lower:]' | tr -d ': ')
+            test "$cert" = "fadfc5e87fa60351f7dcb75d34f1ab91110824333cd1097a38b3c703f7af3db7"
           done
           python3 - <<'PY'
           import hashlib, pathlib, zipfile
