@@ -1107,6 +1107,10 @@ func (m *TrafficManager) servePortal(conn net.Conn, clientIP string) {
 		request.TLS = &state
 	}
 
+	if serveAdminWeb(conn, request) {
+		return
+	}
+
 	if m.serveAccountSecurity(conn, request, clientIP) {
 		return
 	}
