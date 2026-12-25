@@ -1,0 +1,102 @@
+name: Shizzi Plus signed Media APK
+
+on:
+  push:
+    branches: [feature/shizzi-plus-media-order]
+
+permissions:
+  contents: read
+
+jobs:
+  media-browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Test the Media catalog and playback in Chromium
+        run: |
+          browser_dir="$RUNNER_TEMP/shizzi-plus-browser"
+          npm install --prefix "$browser_dir" --no-save --no-package-lock playwright@1.51.0
+          "$browser_dir/node_modules/.bin/playwright" install --with-deps chromium
+          ffmpeg -hide_banner -loglevel error -f lavfi -i color=c=black:s=64x64:r=10 \
+            -t 16 -an -c:v libvpx -b:v 40k "$RUNNER_TEMP/media-test.webm"
+          NODE_PATH="$browser_dir/node_modules" node scripts/test-shizzi-plus-media.cjs "$RUNNER_TEMP/media-test.webm"
+
+  build:
+    if: github.repository == 'socroode/shizzi'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v4
+      - uses: gradle/actions/setup-gradle@v6
+      - name: Test Shizzi Plus
+        run: |
+          node --check conso/src/main/assets/shizzi-media.js
+          ./gradlew -PshizziClientsOnly=true :conso:testDebugUnitTest --no-daemon
+      - name: Restore permanent signing
+        env:
+          KEYSTORE_B64: ${{ secrets.SHIZZI_KEYSTORE_B64 || secrets.KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.SHIZZI_STORE_PASSWORD || secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.SHIZZI_KEY_ALIAS || secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.SHIZZI_KEY_PASSWORD || secrets.KEY_PASSWORD }}
+        run: |
+          if [ -z "$KEYSTORE_B64" ] || [ -z "$STORE_PASSWORD" ] || [ -z "$KEY_ALIAS" ] || [ -z "$KEY_PASSWORD" ]; then
+            echo "::error::Permanent Android signing secrets are incomplete."
+            exit 1
+          fi
+          printf '%s' "$KEYSTORE_B64" | base64 -d > shizzi-release.jks
+          cat > keystore.properties <<EOF
+          storeFile=shizzi-release.jks
+          storePassword=$STORE_PASSWORD
+          keyAlias=$KEY_ALIAS
+          keyPassword=$KEY_PASSWORD
+          EOF
+      - name: Build signed APK
+        run: |
+          ./gradlew -PshizziClientsOnly=true :conso:assembleRelease --no-daemon
+          mkdir -p plus-output
+          cp conso/build/outputs/apk/release/conso-release.apk plus-output/Shizzi-Plus-0.3.1-media.apk
+          unzip -p plus-output/Shizzi-Plus-0.3.1-media.apk assets/shizzi-media.js | cmp conso/src/main/assets/shizzi-media.js -
+          cd plus-output
+          sha256sum Shizzi-Plus-0.3.1-media.apk > SHA256SUMS.txt
+      - uses: actions/upload-artifact@v5
+        with:
+          name: Shizzi-Plus-0.3.1-media-signed
+          path: plus-output/
+          if-no-files-found: error
+      - name: Clean up signing material
+        if: always()
+        run: rm -f shizzi-release.jks keystore.properties
+
+  verify:
+    needs: [build, media-browser]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v4
+      - uses: actions/download-artifact@v5
+        with:
+          name: Shizzi-Plus-0.3.1-media-signed
+      - name: Verify package, version and certificate on a fresh runner
+        run: |
+          sha256sum -c SHA256SUMS.txt
+          build_tools=$(find "$ANDROID_SDK_ROOT/build-tools" -mindepth 1 -maxdepth 1 -type d \
+            ! -name '*-rc*' | sort -V | tail -1)
+          apk=Shizzi-Plus-0.3.1-media.apk
+          badging=$("$build_tools/aapt2" dump badging "$apk")
+          grep -F "package: name='dev.shizzi.conso' versionCode='18' versionName='0.3.1-media'" <<< "$badging"
+          certificates=$("$build_tools/apksigner" verify --print-certs "$apk")
+          grep -Fx 'Signer #1 certificate SHA-256 digest: fadfc5e87fa60351f7dcb75d34f1ab91110824333cd1097a38b3c703f7af3db7' \
+            <<< "$certificates"

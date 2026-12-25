@@ -62,6 +62,9 @@ class MainActivity : Activity() {
     private var mediaBaseUrl: String? = null
     private var requestedBaseUrl: String? = null
     @Volatile private var routerPin = ""
+    private val mediaPageScript by lazy {
+        assets.open("shizzi-media.js").bufferedReader().use { it.readText() }
+    }
     private var requestedLabel: String = "Shizzi"
     private var fullscreenView: View? = null
     private var fullscreenContainer: FrameLayout? = null
@@ -301,7 +304,11 @@ class MainActivity : Activity() {
                     if (!belongsToRequestedTarget(url)) return
                     this@MainActivity.webView.setNetworkAvailable(true)
                     if (requestedLabel == "Shizzi Media") {
-                        view?.evaluateJavascript(LocalMediaWebSupport.fullscreenScript, null)
+                        val routerId = JSONObject.quote(routerPin)
+                        view?.evaluateJavascript(
+                            LocalMediaWebSupport.fullscreenScript + "\n" + mediaPageScript + "($routerId);",
+                            null,
+                        )
                     }
                     this@MainActivity.progress.visibility = View.GONE
                     this@MainActivity.status.visibility = View.GONE
