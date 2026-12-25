@@ -92,6 +92,7 @@ jobs:
           name: Shizzi-Plus-0.3.1-media-signed
       - name: Verify package, version and certificate on a fresh runner
         run: |
+          set -euo pipefail
           sha256sum -c SHA256SUMS.txt
           build_tools=$(find "$ANDROID_SDK_ROOT/build-tools" -mindepth 1 -maxdepth 1 -type d \
             ! -name '*-rc*' | sort -V | tail -1)
@@ -99,5 +100,7 @@ jobs:
           badging=$("$build_tools/aapt2" dump badging "$apk")
           grep -F "package: name='dev.shizzi.conso' versionCode='18' versionName='0.3.1-media'" <<< "$badging"
           certificates=$("$build_tools/apksigner" verify --print-certs "$apk")
-          grep -Fx 'Signer #1 certificate SHA-256 digest: fadfc5e87fa60351f7dcb75d34f1ab91110824333cd1097a38b3c703f7af3db7' \
-            <<< "$certificates"
+          fingerprint=$(sed -n 's/^.*certificate SHA-256 digest: //p' <<< "$certificates" \
+            | tr '[:upper:]' '[:lower:]' | tr -d ': ' | sort -u)
+          test "$fingerprint" = 'fadfc5e87fa60351f7dcb75d34f1ab91110824333cd1097a38b3c703f7af3db7'
+          printf 'Verified signing certificate SHA-256 %s\n' "$fingerprint"
