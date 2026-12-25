@@ -21,6 +21,7 @@ jobs:
           browser_dir="$RUNNER_TEMP/shizzi-plus-browser"
           npm install --prefix "$browser_dir" --no-save --no-package-lock playwright@1.51.0
           "$browser_dir/node_modules/.bin/playwright" install --with-deps chromium
+          sudo apt-get install -y --no-install-recommends ffmpeg
           ffmpeg -hide_banner -loglevel error -f lavfi -i color=c=black:s=64x64:r=10 \
             -t 16 -an -c:v libvpx -b:v 40k "$RUNNER_TEMP/media-test.webm"
           NODE_PATH="$browser_dir/node_modules" node scripts/test-shizzi-plus-media.cjs "$RUNNER_TEMP/media-test.webm"
