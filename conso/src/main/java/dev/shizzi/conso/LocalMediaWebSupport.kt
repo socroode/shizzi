@@ -1,8 +1,52 @@
 package dev.shizzi.conso
 
+import org.json.JSONObject
+import java.net.URI
+
 internal object LocalMediaWebSupport {
+    const val MEDIA_SCRIPT_ASSET = "shizzi-media.js"
+
     fun shouldKeepNetworkAvailable(hasWifiTransport: Boolean): Boolean =
         hasWifiTransport
+
+    fun isMediaPage(url: String?, routerHost: String): Boolean {
+        val page = url?.let { runCatching { URI(it) }.getOrNull() } ?: return false
+        if (page.scheme != "https" || page.host != routerHost || page.userInfo != null ||
+            (page.port != -1 && page.port != 443)
+        ) return false
+        return when (page.rawPath) {
+            "/media", "/media/", "/media/index.html", "/media/library", "/media/play" -> true
+            else -> false
+        }
+    }
+
+    fun scriptForPage(
+        url: String?,
+        routerHost: String,
+        routerPin: String,
+        mediaScript: () -> String,
+    ): String? {
+        if (!isMediaPage(url, routerHost)) return null
+        val origin = JSONObject.quote("https://$routerHost")
+        val routerId = JSONObject.quote(routerPin)
+        return """
+            (function () {
+                if (location.origin !== $origin) return;
+                function installMedia() {
+                    try {
+                        ${mediaScript().trimEnd()}($routerId, $origin);
+                    } finally {
+                        $fullscreenScript
+                    }
+                }
+                if (document.readyState === 'loading') {
+                    document.addEventListener('DOMContentLoaded', installMedia, { once: true });
+                } else {
+                    installMedia();
+                }
+            })();
+        """.trimIndent()
+    }
 
     val fullscreenScript: String = """
         (function(){

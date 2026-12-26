@@ -13,8 +13,8 @@ android {
         applicationId = "dev.shizzi.conso"
         minSdk = 30
         targetSdk = 35
-        versionCode = 18
-        versionName = "0.3.1-media"
+        versionCode = 19
+        versionName = "0.3.2-media"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 

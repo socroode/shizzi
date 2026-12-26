@@ -63,7 +63,7 @@ class MainActivity : Activity() {
     private var requestedBaseUrl: String? = null
     @Volatile private var routerPin = ""
     private val mediaPageScript by lazy {
-        assets.open("shizzi-media.js").bufferedReader().use { it.readText() }
+        assets.open(LocalMediaWebSupport.MEDIA_SCRIPT_ASSET).bufferedReader().use { it.readText() }
     }
     private var requestedLabel: String = "Shizzi"
     private var fullscreenView: View? = null
@@ -300,16 +300,15 @@ class MainActivity : Activity() {
                     this@MainActivity.status.text = "Ouverture de $requestedLabel…"
                 }
 
+                override fun onPageCommitVisible(view: WebView?, url: String?) {
+                    if (!belongsToRequestedTarget(url)) return
+                    enhanceMediaPage(view, url)
+                }
+
                 override fun onPageFinished(view: WebView?, url: String?) {
                     if (!belongsToRequestedTarget(url)) return
                     this@MainActivity.webView.setNetworkAvailable(true)
-                    if (requestedLabel == "Shizzi Media") {
-                        val routerId = JSONObject.quote(routerPin)
-                        view?.evaluateJavascript(
-                            LocalMediaWebSupport.fullscreenScript + "\n" + mediaPageScript + "($routerId);",
-                            null,
-                        )
-                    }
+                    enhanceMediaPage(view, url)
                     this@MainActivity.progress.visibility = View.GONE
                     this@MainActivity.status.visibility = View.GONE
                     this@MainActivity.webView.visibility = View.VISIBLE
@@ -336,7 +335,7 @@ class MainActivity : Activity() {
                     if (request?.isForMainFrame != true) return
                     if (!belongsToRequestedTarget(request.url?.toString())) return
                     val code = errorResponse?.statusCode ?: 0
-                    if (requestedLabel == "Shizzi Media" && code == 401) {
+                    if (code == 401 && LocalMediaWebSupport.isMediaPage(request.url?.toString(), PORTAL_HOST)) {
                         return
                     }
                     showNavigationFailure(
@@ -923,6 +922,14 @@ class MainActivity : Activity() {
         val candidate = url ?: return false
         return candidate == target.removeSuffix("/") ||
             candidate.startsWith(target)
+    }
+
+    private fun enhanceMediaPage(view: WebView?, url: String?) {
+        view ?: return
+        val script = LocalMediaWebSupport.scriptForPage(view.url ?: url, PORTAL_HOST, routerPin) {
+            mediaPageScript
+        }
+        if (script != null) view.evaluateJavascript(script, null)
     }
 
     private fun showNavigationFailure(title: String, detail: String) {

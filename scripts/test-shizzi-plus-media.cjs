@@ -5,11 +5,24 @@ const { chromium } = require('playwright');
 const work = 'conso/src/main/';
 const script = fs.readFileSync(work + 'assets/shizzi-media.js', 'utf8');
 const kotlin = fs.readFileSync(work + 'java/dev/shizzi/conso/LocalMediaWebSupport.kt', 'utf8');
-const fullscreen = kotlin.split('"""')[1];
+const fullscreen = kotlin.match(/val fullscreenScript: String = """([\s\S]*?)"""/)[1];
 const clip = fs.readFileSync(process.argv[2]);
 const site = 'https://192.0.2.1';
 const library = '/media/library?kind=series&series=drame&season=season-1';
+const folder = '/media/library?folder=drames';
+const mixed = '/media/library?folder=mixed';
 const pin = 'test-router';
+const folderEpisodes = [
+  ['plain10', '10 - La suite'],
+  ['plain3', 'EP3 – La surprise'],
+  ['plain2', 'Épisode 2 - Le retour'],
+  ['plain1', '1 - Le début'],
+];
+const mixedEpisodes = [
+  ['other1', 'Autre série EP1'],
+  ['show10', 'Série A EP10'],
+  ['show2', 'Série A EP2'],
+];
 const episode = (no) => 'play?id=ep' + no;
 const card = (title, href, type) =>
   '<a class="catalog-card ' + type + '" data-title="' + title + '" href="' + href + '">' + title + '</a>';
@@ -31,7 +44,7 @@ const progressKey = (account, id) => 'shizzi-plus-progress:' + JSON.stringify([p
     page.on('pageerror', error => errors.push(error.message));
     await page.addInitScript({
       content: 'window.addEventListener("load", () => {\n' + fullscreen + '\n' +
-        script + '(' + JSON.stringify(pin) + ');\n});',
+        script + '(' + JSON.stringify(pin) + ', ' + JSON.stringify(site) + ');\n});',
     });
     await page.route('**/*', async route => {
       const request = route.request();
@@ -49,11 +62,24 @@ const progressKey = (account, id) => 'shizzi-plus-progress:' + JSON.stringify([p
       }
       if (url.pathname === '/media/library') {
         if (failLibrary) return sendHtml('Service indisponible', 503);
-        const numbers = url.searchParams.has('series') ? [101, 10, 1, 2, 99] : [7, 4];
-        return sendHtml(grid('poster', numbers.map(i => card('Épisode ' + i, episode(i), 'poster'))));
+        if (url.searchParams.has('series')) {
+          return sendHtml(grid('poster', [101, 10, 1, 2, 99].map(i => card('Épisode ' + i, episode(i), 'poster'))));
+        }
+        const entries = url.searchParams.get('folder') === 'drames' ? folderEpisodes :
+          url.searchParams.get('folder') === 'mixed' ? mixedEpisodes :
+          [['film7', 'Zulu'], ['film4', 'Alpha']];
+        const cards = entries.map(([id, title]) => card(title, 'play?id=' + id, 'poster'));
+        const header = url.searchParams.get('folder') === 'drames' ? '' : '<input id="media-search">';
+        return route.fulfill({
+          contentType: 'text/html; charset=utf-8',
+          body: '<!doctype html><html><body>' + header + grid('poster', cards) + '</body></html>',
+        });
       }
       if (url.pathname === '/media/play') {
-        return sendHtml('<a class="back" href="library?folder=drame">← Drame</a>' +
+        const id = url.searchParams.get('id');
+        const entry = folderEpisodes.concat(mixedEpisodes).find(item => item[0] === id);
+        return sendHtml('<a class="back" href="library?folder=drames">← Drame</a>' +
+          (entry ? '<h1>' + entry[1] + '</h1>' : '') +
           '<div class="player"><video controls autoplay playsinline preload="metadata" src="stream"></video></div>');
       }
       if (url.pathname === '/media/stream') {
@@ -155,10 +181,39 @@ const progressKey = (account, id) => 'shizzi-plus-progress:' + JSON.stringify([p
     await page.waitForFunction(key => localStorage.getItem(key) === null, progressKey('A', 'ep1'));
 
     await page.goto(site + '/media/library?kind=films');
-    assert.deepEqual(await page.locator('.poster-grid a').allTextContents(), ['Épisode 4', 'Épisode 7']);
-    assert.match(await page.locator('.poster-grid a').first().getAttribute('href'), /^play\?id=ep4$/);
+    assert.deepEqual(await page.locator('.poster-grid a').allTextContents(), ['Alpha', 'Zulu']);
+    assert.equal(await page.locator('.poster-grid a').first().getAttribute('href'), 'play?id=film4');
+
+    await page.goto(site + folder);
+    assert.deepEqual(await page.locator('.poster-grid a').allTextContents(),
+      ['1 - Le début', 'Épisode 2 - Le retour', 'EP3 – La surprise', '10 - La suite']);
+    await page.getByRole('link', { name: 'Épisode 2 - Le retour' }).click();
+    await endEpisode();
+    await next.waitFor();
+    assert.match(await next.textContent(), /EP3 – La surprise$/);
+    assert.equal(new URL(page.url()).searchParams.get('id'), 'plain2');
+    await back.click();
+    assert.equal(page.url(), site + folder);
+
+    await page.goto(site + '/media/play?id=plain3');
+    await endEpisode();
+    await next.waitFor();
+    assert.match(await next.textContent(), /10 - La suite$/);
+    await back.click();
+    assert.equal(page.url(), site + folder);
+
+    await page.goto(site + mixed);
+    await page.getByRole('link', { name: 'Série A EP2', exact: true }).click();
+    await endEpisode();
+    await next.waitFor();
+    assert.match(await next.textContent(), /Série A EP10$/);
+    await next.click();
+    const groupLookup = page.waitForResponse(response => response.url() === site + mixed);
+    await endEpisode();
+    await groupLookup;
+    assert.equal(await next.count(), 0);
     assert.deepEqual(errors, []);
-    console.log('Passed in Chromium: natural order and accents; fullscreen; next episode by choice; last episode; lookup failure; per-account resume and reset; film list.');
+    console.log('Passed in Chromium: natural order; mixed episode names; direct folder and player links; series scope; playback choice; fullscreen; lookup failure; per-account resume.');
   } finally {
     await browser.close();
   }
