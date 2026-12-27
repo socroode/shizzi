@@ -153,7 +153,7 @@ func (m *TrafficManager) injectAccountSecurity(page, ip string) string {
 		csrf = auth.ID
 	}
 	m.mu.Unlock()
-	for _, action := range []string{"recharge", "logout"} {
+	for _, action := range []string{"recharge", "logout", "purchase"} {
 		tag := `<form method="post" action="/` + action + `">`
 		page = strings.ReplaceAll(page, tag, tag+`<input type="hidden" name="csrf" value="`+csrf+`">`)
 	}

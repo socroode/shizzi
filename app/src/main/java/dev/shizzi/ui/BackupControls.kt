@@ -86,7 +86,7 @@ internal fun BackupControls(onMessage: (String) -> Unit) {
     val canTransfer = !busy && password.length >= 12
     Button(enabled = canTransfer && password == confirmation, onClick = {
         if (SessionService.isRunning) onMessage("Arrêtez le partage avant l’export.")
-        else save.launch("Shizzi-0.4.3.5.10.10.shizzi")
+        else save.launch("Shizzi-0.4.3.5.10.10.01.shizzi")
     }) { Text("Exporter la base") }
     Button(enabled = canTransfer, onClick = {
         if (SessionService.isRunning) onMessage("Arrêtez le partage avant l’import.")

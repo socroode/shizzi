@@ -25,6 +25,7 @@ data class Offer(
     val quotaBytes: Long,
     val durationDays: Int,
     val priceXpf: Int,
+    val price: String = "",
 )
 
 data class MediaOffer(
@@ -32,6 +33,7 @@ data class MediaOffer(
     val name: String,
     val durationMinutes: Long,
     val priceXpf: Int,
+    val price: String = "",
 )
 
 data class MediaVoucher(
@@ -45,6 +47,7 @@ data class MediaVoucher(
     val snapshotName: String = "",
     val snapshotDurationMinutes: Long = 0L,
     val snapshotPriceXpf: Int = 0,
+    val snapshotTariff: String = "",
 )
 
 data class PrepaidAccount(
@@ -111,6 +114,7 @@ data class Voucher(
     val snapshotQuotaBytes: Long = 0L,
     val snapshotDurationDays: Int = 0,
     val snapshotPriceXpf: Int = 0,
+    val snapshotTariff: String = "",
 )
 
 data class DeviceBinding(
@@ -140,7 +144,7 @@ data class RemoteAdminConfig(
 data class CameraProfile(val accountNumber: String, val mac: String, val enrollmentId: String)
 
 data class CybercafeState(
-    val schemaVersion: Int = 5,
+    val schemaVersion: Int = 6,
     val offers: Map<String, Offer> = defaultOffers(),
     val accounts: Map<String, PrepaidAccount> = emptyMap(),
     val vouchers: Map<String, Voucher> = emptyMap(),
@@ -150,6 +154,7 @@ data class CybercafeState(
     val portal: PortalCustomization = PortalCustomization(),
     val remoteAdmin: RemoteAdminConfig = RemoteAdminConfig(),
     val cameras: Map<String, CameraProfile> = emptyMap(),
+    val credit: CreditBook = CreditBook(),
 )
 
 data class RuleOutcome(
@@ -255,7 +260,35 @@ object CybercafeRules {
                 ?: return RuleOutcome(state, false, "Offre du voucher introuvable.")
         }
 
+        val result = activateInternet(state, account, offer, nowMillis)
+        if (!result.success) return result
+        val updatedVoucher = voucher.copy(
+            redeemedByAccount = number,
+            redeemedAtMillis = nowMillis,
+            snapshotVersion = 1,
+            snapshotName = offer.name,
+            snapshotKind = offer.kind,
+            snapshotDownloadBps = offer.downloadBps,
+            snapshotUploadBps = offer.uploadBps,
+            snapshotQuotaBytes = offer.quotaBytes,
+            snapshotDurationDays = offer.durationDays,
+            snapshotPriceXpf = offer.priceXpf,
+            snapshotTariff = voucher.snapshotTariff,
+        )
+
+        return result.copy(state = result.state.copy(
+            vouchers = state.vouchers + (code to updatedVoucher),
+        ))
+    }
+
+    internal fun activateInternet(
+        state: CybercafeState, account: PrepaidAccount, offer: Offer, nowMillis: Long,
+    ): RuleOutcome {
         val durationMillis = offer.durationDays.coerceAtLeast(0) * DAY_MILLIS
+        if (offer.kind == VoucherKind.DATA && offer.quotaBytes > Long.MAX_VALUE - account.dataBalanceBytes)
+            return state.reject("Volume Data trop grand.")
+        if (offer.kind == VoucherKind.UNLIMITED && max(nowMillis, account.unlimitedUntilMillis) > Long.MAX_VALUE - durationMillis)
+            return state.reject("Durée illimitée trop grande.")
         val updatedAccount = when (offer.kind) {
             VoucherKind.DATA -> {
                 val paidDeadline = account.dataExtensionUntilMillis.takeIf {
@@ -303,25 +336,8 @@ object CybercafeRules {
                 )
             }
         }
-
-        val updatedVoucher = voucher.copy(
-            redeemedByAccount = number,
-            redeemedAtMillis = nowMillis,
-            snapshotVersion = 1,
-            snapshotName = offer.name,
-            snapshotKind = offer.kind,
-            snapshotDownloadBps = offer.downloadBps,
-            snapshotUploadBps = offer.uploadBps,
-            snapshotQuotaBytes = offer.quotaBytes,
-            snapshotDurationDays = offer.durationDays,
-            snapshotPriceXpf = offer.priceXpf,
-        )
-
         return RuleOutcome(
-            state = state.copy(
-                accounts = state.accounts + (number to updatedAccount),
-                vouchers = state.vouchers + (code to updatedVoucher),
-            ),
+            state = state.copy(accounts = state.accounts + (account.number to updatedAccount)),
             success = true,
             message = if (offer.kind == VoucherKind.DATA_EXTENSION) {
                 "Validité Data prolongée de ${offer.durationDays} j."
@@ -366,6 +382,26 @@ object CybercafeRules {
                 ?: return RuleOutcome(state, false, "Offre Media du voucher introuvable.")
         }
 
+        val result = activateMedia(state, account, offer, nowMillis)
+        if (!result.success) return result
+        val updatedVoucher = voucher.copy(
+            redeemedByAccount = number,
+            redeemedAtMillis = nowMillis,
+            snapshotVersion = 1,
+            snapshotName = offer.name,
+            snapshotDurationMinutes = offer.durationMinutes,
+            snapshotPriceXpf = offer.priceXpf,
+            snapshotTariff = voucher.snapshotTariff,
+        )
+
+        return result.copy(state = result.state.copy(
+            mediaVouchers = state.mediaVouchers + (code to updatedVoucher),
+        ))
+    }
+
+    internal fun activateMedia(
+        state: CybercafeState, account: PrepaidAccount, offer: MediaOffer, nowMillis: Long,
+    ): RuleOutcome {
         if (offer.durationMinutes <= 0L) {
             return RuleOutcome(state, false, "Durée du voucher Media invalide.")
         }
@@ -382,20 +418,8 @@ object CybercafeRules {
                 return RuleOutcome(state, false, "Durée du voucher Media trop grande.")
             },
         )
-        val updatedVoucher = voucher.copy(
-            redeemedByAccount = number,
-            redeemedAtMillis = nowMillis,
-            snapshotVersion = 1,
-            snapshotName = offer.name,
-            snapshotDurationMinutes = offer.durationMinutes,
-            snapshotPriceXpf = offer.priceXpf,
-        )
-
         return RuleOutcome(
-            state = state.copy(
-                accounts = state.accounts + (number to updatedAccount),
-                mediaVouchers = state.mediaVouchers + (code to updatedVoucher),
-            ),
+            state = state.copy(accounts = state.accounts + (account.number to updatedAccount)),
             success = true,
             message = "Recharge Media appliquée.",
         )
@@ -409,6 +433,8 @@ object CybercafeRules {
     ): RuleOutcome {
         val code = rawCode.trim().uppercase()
         return when {
+            state.credit.vouchers.containsKey(code) ->
+                state.redeemCredit(normalizeAccountNumber(accountNumber), code, nowMillis)
             state.vouchers.containsKey(code) ->
                 redeemVoucher(state, accountNumber, code, nowMillis)
             state.mediaVouchers.containsKey(code) ->

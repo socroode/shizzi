@@ -97,6 +97,7 @@ data class LivePortalRechargeClaim(
     val claimedAtMillis: Long,
     val id: String = "",
     val sessionId: String = "",
+    val purchaseRevision: String = "",
 )
 
 data class LiveAdminCommand(
@@ -207,6 +208,7 @@ fun parseLiveTrafficSnapshot(raw: String?): LiveTrafficSnapshot {
                         accountNumber = account,
                         code = code,
                         claimedAtMillis = item.optLong("claimedAtMillis"),
+                        purchaseRevision = item.optString("purchaseRevision"),
                         id = item.optString("id"),
                         sessionId = item.optString("sessionId"),
                     ),
@@ -386,7 +388,21 @@ fun CybercafeState.toPortalConfigJson(
             put("downloadBps", remoteAdmin.downloadBps.coerceAtLeast(1_000_000L))
             put("uploadBps", remoteAdmin.uploadBps.coerceAtLeast(1_000_000L))
         })
+        // Only active, priced offers leave the store for the customer view. The
+        // voucher inventory, administrative history and PINs are never rendered there.
+        put("creditCatalog", credit.config.json().put("sales",
+            JSONArray(creditSales(mediaEnabled).map { it.json() })))
         put("adminState", JSONObject().apply {
+            put("credit", credit.config.json().apply {
+                put("vouchers", JSONArray(credit.vouchers.values.toList().asReversed().map { v ->
+                    JSONObject().put("code", v.code).put("label", v.label())
+                        .put("enabled", v.enabled).put("redeemedByAccount", v.redeemedByAccount)
+                        .put("createdAtMillis", v.createdAtMillis)
+                }))
+                put("entries", JSONArray(credit.entries.asReversed().map { e ->
+                    JSONObject().put("number", e.number).put("label", e.label()).put("atMillis", e.atMillis)
+                }))
+            })
             put("schemaVersion", schemaVersion)
             put("dataExtensionCoupons", true)
             put("routerName", portal.title)
@@ -410,6 +426,7 @@ fun CybercafeState.toPortalConfigJson(
                 accounts.values.sortedBy(PrepaidAccount::number).forEach { account ->
                     put(JSONObject().apply {
                         put("number", account.number)
+                        put("creditBalance", credit.config.format(credit.balance(account.number)))
                         put("cameraMac", cameras[account.number]?.mac.orEmpty())
                         put("name", account.name)
                         put("enabled", account.enabled)
@@ -438,6 +455,7 @@ fun CybercafeState.toPortalConfigJson(
                         put("quotaBytes", offer.quotaBytes)
                         put("durationDays", offer.durationDays)
                         put("priceXpf", offer.priceXpf)
+                        put("price", credit.config.normalized(offer.tariff()) ?: offer.tariff())
                     })
                 }
             })
@@ -458,6 +476,7 @@ fun CybercafeState.toPortalConfigJson(
                         put("snapshotQuotaBytes", voucher.snapshotQuotaBytes)
                         put("snapshotDurationDays", voucher.snapshotDurationDays)
                         put("snapshotPriceXpf", voucher.snapshotPriceXpf)
+                        put("snapshotTariff", voucher.snapshotTariff)
                     })
                 }
             })
@@ -468,6 +487,7 @@ fun CybercafeState.toPortalConfigJson(
                         put("name", offer.name)
                         put("durationMinutes", offer.durationMinutes)
                         put("priceXpf", offer.priceXpf)
+                        put("price", credit.config.normalized(offer.tariff()) ?: offer.tariff())
                     })
                 }
             })
@@ -484,6 +504,7 @@ fun CybercafeState.toPortalConfigJson(
                         put("snapshotName", voucher.snapshotName)
                         put("snapshotDurationMinutes", voucher.snapshotDurationMinutes)
                         put("snapshotPriceXpf", voucher.snapshotPriceXpf)
+                        put("snapshotTariff", voucher.snapshotTariff)
                     })
                 }
             })
@@ -542,6 +563,10 @@ fun CybercafeState.toPortalConfigJson(
                             put("mediaUntilMillis", account.mediaUntilMillis)
                             put("totalUpBytes", account.totalUpBytes)
                             put("totalDownBytes", account.totalDownBytes)
+                            if (credit.config.enabled) {
+                                put("creditUnits", credit.balance(account.number).toString())
+                                put("creditRevision", credit.clientRevision(account.number))
+                            }
                             put("markerEpoch", epoch)
                             put("consumedMarkerBytes", marker?.consumedMarkerBytes ?: 0L)
                             put("usageMarkerBytes", marker?.usageMarkerBytes ?: 0L)

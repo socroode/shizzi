@@ -25,6 +25,8 @@ const mediaBridgeAddress = "127.0.0.1:8088"
 const chatBridgeAddress = "127.0.0.1:8090"
 
 type PortalAccount struct {
+	CreditUnits                    int64  `json:"creditUnits,string,omitempty"`
+	CreditRevision                 string `json:"creditRevision,omitempty"`
 	Number                         string `json:"number"`
 	Name                           string `json:"name"`
 	PinSalt                        string `json:"pinSalt"`
@@ -156,6 +158,7 @@ type MediaDiagnostic struct {
 }
 
 type portalConfig struct {
+	CreditCatalog      creditCatalog     `json:"creditCatalog"`
 	Cameras            []CameraProfile   `json:"cameras"`
 	TLS                portalTLSIdentity `json:"tls"`
 	RequireSecureAdmin bool              `json:"requireSecureAdmin"`
@@ -215,6 +218,7 @@ type PortalAuthorizationStatus struct {
 }
 
 type PortalRechargeClaim struct {
+	PurchaseRevision string `json:"purchaseRevision,omitempty"`
 	ID              string `json:"id"`
 	SessionID       string `json:"sessionId"`
 	IP              string `json:"ip"`
@@ -282,6 +286,7 @@ func (m *TrafficManager) setPortalConfig(required bool, raw string) {
 		m.portalMessage = "Connectez-vous à votre compte Shizzi."
 	}
 	m.portalHTML = config.HTML
+	m.creditCatalog = config.CreditCatalog
 	m.portalClientApp = config.ClientApp
 	credentialsChanged := m.adminConfig.Username != config.Admin.Username ||
 		m.adminConfig.PasswordHash != config.Admin.PasswordHash ||
@@ -692,6 +697,7 @@ func adminActionAllowed(action string) bool {
 		"session.disconnect",
 		"offer.upsert",
 		"offer.delete",
+		"credit.configure", "credit.generate", "credit.enable",
 		"voucher.generate",
 		"voucher.enable",
 		"media.offer.upsert",
@@ -1207,6 +1213,20 @@ func (m *TrafficManager) servePortal(conn net.Conn, clientIP string) {
 			ok, message = m.submitPortalAccountLogin(clientIP, request.Form.Get("account"), request.Form.Get("pin"))
 		}
 		m.writePortalHTML(conn, clientIP, message, !ok)
+	case request.Method == http.MethodPost && path == "/purchase":
+		request.Body = http.MaxBytesReader(nil, request.Body, 4096)
+		if request.ParseForm() != nil || !m.validAccountMutation(request, clientIP) {
+			writeJSONHTTP(conn, 403, map[string]any{"ok": false, "message": "Session expirée. Rechargez la page."})
+			return
+		}
+		ok, message := m.submitPurchase(clientIP, request.PostForm.Get("csrf"),
+			request.PostForm.Get("quote"), request.PostForm.Get("revision"))
+		if ok {
+			// A refresh retries a GET, never the purchase itself.
+			_, _ = io.WriteString(conn, "HTTP/1.1 303 See Other\r\nLocation: /\r\nCache-Control: no-store\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+			return
+		}
+		m.writePortalHTML(conn, clientIP, message, true)
 	case request.Method == http.MethodPost && path == "/recharge":
 		_ = request.ParseForm()
 		if !m.validAccountMutation(request, clientIP) {
@@ -1791,6 +1811,9 @@ func (m *TrafficManager) writePortalStatusJSON(conn net.Conn, ip string) {
 }
 
 type portalStatusPayload struct {
+	CreditBalance     string `json:"creditBalance,omitempty"`
+	CreditRevision    string `json:"creditRevision,omitempty"`
+	creditUnits       int64
 	InternetAvailable bool   `json:"internetAvailable"`
 	Authenticated     bool   `json:"authenticated"`
 	Authorized        bool   `json:"authorized"`
@@ -1883,10 +1906,18 @@ func (m *TrafficManager) portalStatus(ip string) portalStatusPayload {
 		MediaActive:       account.hasMedia(now),
 		MediaUntilMillis:  account.MediaUntilMillis,
 	}
+	if m.creditCatalog.Enabled {
+		payload.creditUnits = account.CreditUnits
+		payload.CreditBalance = m.creditCatalog.money(account.CreditUnits)
+		payload.CreditRevision = account.CreditRevision
+	}
 	for _, claim := range m.portalRechargeClaims {
 		if claim.IP == ip {
 			payload.ClaimPending = true
 			payload.ClaimMessage = "Recharge en cours de validation…"
+			if claim.PurchaseRevision != "" {
+				payload.ClaimMessage = "Achat en cours de validation…"
+			}
 		}
 	}
 	if result, ok := m.portalClaimResults[ip]; ok && !payload.ClaimPending {
@@ -1907,6 +1938,7 @@ func (m *TrafficManager) writePortalHTML(
 	title := m.portalTitle
 	subtitle := m.portalMessage
 	custom := m.portalHTML
+	catalog := m.creditCatalog
 	clientApp := m.portalClientApp
 	m.mu.Unlock()
 
@@ -1923,6 +1955,8 @@ func (m *TrafficManager) writePortalHTML(
 		)
 	}
 
+	bilingual := strings.Contains(custom, "zh-Hans") || strings.Contains(custom, "shizzi-zh")
+	balance, shop := catalog.render(status, bilingual)
 	content := ""
 	if !status.Authenticated {
 		content = `<form id="shizzi-login" method="post" action="/login">
@@ -1982,7 +2016,7 @@ func (m *TrafficManager) writePortalHTML(
 <div><span>Utilisé (compte)</span><strong id="shizzi-used">%s</strong></div>
 <div><span>Débit</span><strong id="shizzi-rate">%s ↓ / %s ↑</strong></div>
 <div><span>Validité</span><strong id="shizzi-expiry">%s</strong></div>%s</div>
-<form method="post" action="/recharge"><label>Recharger avec un voucher</label>
+%s<form method="post" action="/recharge"><label>Recharger avec un voucher</label>
 <input name="code" autocomplete="one-time-code" autocapitalize="characters" required>
 <button type="submit">Recharger</button></form>
 <form method="post" action="/logout"><button class="secondary" type="submit">Fermer la session sur cet appareil</button></form>
@@ -1998,7 +2032,11 @@ func (m *TrafficManager) writePortalHTML(
 			html.EscapeString(formatPortalRate(status.UploadBps)),
 			html.EscapeString(formatPortalExpiry(status.ExpiresAtMillis)),
 			reserve,
+			balance,
 		)
+	}
+	if status.Authenticated && !strings.Contains(custom, "{{OFFRES}}") {
+		content += shop
 	}
 
 	if status.Authenticated {
@@ -2091,7 +2129,7 @@ button.secondary{background:#1e293b;color:#e2e8f0}
 	)
 
 	if strings.TrimSpace(custom) != "" {
-		page = applyPortalCustomization(custom, title, subtitle, alert, content)
+		page = applyPortalCustomization(custom, title, subtitle, alert, content, shop)
 		if refresh != "" {
 			lower := strings.ToLower(page)
 			if index := strings.LastIndex(lower, "</head>"); index >= 0 {
@@ -2112,8 +2150,12 @@ button.secondary{background:#1e293b;color:#e2e8f0}
 }
 
 func applyPortalCustomization(
-	custom, title, subtitle, status, content string,
+	custom, title, subtitle, status, content string, offers ...string,
 ) string {
+	catalog := ""
+	if len(offers) > 0 {
+		catalog = offers[0]
+	}
 	hasFunctionalPlaceholder :=
 		strings.Contains(custom, "{{CONTENT}}") ||
 			strings.Contains(custom, "{{ACCOUNT_PANEL}}") ||
@@ -2128,6 +2170,7 @@ func applyPortalCustomization(
 		"{{ACCOUNT_PANEL}}", functional,
 		"{{LOGIN_FORM}}", functional,
 		"{{FORM_ACTION}}", "/login",
+		"{{OFFRES}}", catalog,
 	).Replace(custom)
 
 	if hasFunctionalPlaceholder {
@@ -2212,6 +2255,11 @@ func injectPortalAutoRefresh(page string) string {
         if(byId("shizzi-account")) location.reload();
         return;
       }
+      var wallet=byId("shizzi-credit");
+      if(wallet && s.creditRevision!==wallet.dataset.revision && !s.claimPending){
+        location.replace("/");return;
+      }
+      if(wallet)setText("shizzi-credit",s.creditBalance||"");
       setText("shizzi-account-name",s.accountName||"");
       setText("shizzi-account-number",s.accountNumber||"");
       setText("shizzi-plan",s.plan||"Aucun forfait actif");

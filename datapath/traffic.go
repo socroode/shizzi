@@ -158,6 +158,7 @@ type TrafficManager struct {
 	dnsWindow            time.Time
 	dnsCount             int
 	loginAttempts        map[string]*loginThrottle
+	creditCatalog        creditCatalog
 	portalTitle          string
 	portalMessage        string
 	portalHTML           string

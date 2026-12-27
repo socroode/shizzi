@@ -48,7 +48,10 @@ import dev.shizzi.Voucher
 import dev.shizzi.VoucherKind
 import dev.shizzi.ui.theme.ScreenPadding
 import dev.shizzi.ui.theme.ShizziTheme
-import java.text.NumberFormat
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.text.selection.SelectionContainer
+import dev.shizzi.CreditConfig
+import dev.shizzi.tariff
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -57,6 +60,7 @@ import java.util.Locale
 private enum class AdminTab {
     ACCOUNTS,
     VOUCHERS,
+    CREDIT,
     DEVICES,
     PORTAL,
     REMOTE_ADMIN,
@@ -79,11 +83,13 @@ fun CybercafeAdminPage(onBack: () -> Unit) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
+                .horizontalScroll(rememberScrollState())
                 .padding(horizontal = ScreenPadding),
             horizontalArrangement = Arrangement.spacedBy(ShizziTheme.spacing.xs),
         ) {
             TextButton(onClick = { tab = AdminTab.ACCOUNTS }) { Text("Accounts") }
             TextButton(onClick = { tab = AdminTab.VOUCHERS }) { Text("Vouchers") }
+            TextButton(onClick = { tab = AdminTab.CREDIT }) { Text("Crédit") }
             TextButton(onClick = { tab = AdminTab.DEVICES }) { Text("Devices") }
             TextButton(onClick = { tab = AdminTab.PORTAL }) { Text("Portal") }
             TextButton(onClick = { tab = AdminTab.REMOTE_ADMIN }) { Text("Admin") }
@@ -113,6 +119,7 @@ fun CybercafeAdminPage(onBack: () -> Unit) {
                     state = state,
                     onMessage = { message = it },
                 )
+                AdminTab.CREDIT -> CreditEditor(state) { message = it }
                 AdminTab.DEVICES -> ConnectedDevices(
                     state = state,
                     onMessage = { message = it },
@@ -233,7 +240,7 @@ private fun PortalEditor(
         maxLines = 4,
     )
     Text(
-        text = "HTML/CSS personnalisé (facultatif). Placeholders : {{TITLE}}, {{MESSAGE}}, {{CONTENT}}. " +
+        text = "HTML/CSS personnalisé (facultatif). Placeholders : {{TITLE}}, {{MESSAGE}}, {{CONTENT}}, {{OFFRES}}. Ce dernier emplacement affiche le catalogue actif. " +
             "{{ACCOUNT_PANEL}} reste accepté pour les anciens modèles. Si aucun emplacement fonctionnel " +
             "n'est fourni, Shizzi ajoute automatiquement la connexion/recharge avant </body>.",
         color = ShizziTheme.colors.onSurfaceMuted,
@@ -336,6 +343,8 @@ private fun AccountEditor(
 
     state.accounts.values.sortedBy(PrepaidAccount::number).forEach { account ->
         AccountRow(account)
+        if (state.credit.config.enabled || state.credit.balance(account.number) > 0)
+            Text("Crédit · " + state.credit.config.format(state.credit.balance(account.number)))
         TextButton(onClick = { historyAccount = account.number }) {
             Text("Historique des recharges")
         }
@@ -509,6 +518,123 @@ private fun AccountRow(account: PrepaidAccount) {
 }
 
 @Composable
+private fun CreditEditor(state: CybercafeState, onMessage: (String) -> Unit) {
+    val store = App.instance.cybercafeStore
+    val book = state.credit
+    val active = book.config
+    var enabled by remember(active) { mutableStateOf(active.enabled) }
+    var code by remember(active) { mutableStateOf(active.code) }
+    var custom by remember(active) { mutableStateOf(active.code !in CreditConfig.presets) }
+    var symbol by remember(active) { mutableStateOf(active.symbol) }
+    var decimals by remember(active) { mutableStateOf(active.decimals.toString()) }
+    var menu by remember { mutableStateOf(false) }
+    var confirm by remember(active) { mutableStateOf(false) }
+    var amount by remember(active) { mutableStateOf("") }
+    var count by remember { mutableStateOf("1") }
+    var inventoryLimit by remember { mutableIntStateOf(30) }
+    var historyLimit by remember { mutableIntStateOf(30) }
+    var filter by remember { mutableStateOf("") }
+    val draft = CreditConfig(enabled, CreditConfig.canonical(code), symbol, decimals.toIntOrNull() ?: -1)
+    fun save(reset: Boolean) {
+        confirm = false
+        onMessage(store.setCreditConfig(draft, reset, active.key()).message)
+    }
+
+    SectionTitle("Crédit prépayé")
+    Text("Une seule devise pour toutes les offres, les coupons et les comptes de ce routeur.")
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text("Activer les achats par crédit", Modifier.weight(1f))
+        Switch(checked = enabled, onCheckedChange = { enabled = it })
+    }
+    Box {
+        TextButton(onClick = { menu = true }) {
+            Text("Devise · " + if (custom) "Personnalisée ▾" else "$code  ▾")
+        }
+        DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+            CreditConfig.presets.forEach { (key, sign) ->
+                DropdownMenuItem(text = { Text("$key · $sign") }, onClick = {
+                    menu = false
+                    custom = false
+                    code = key
+                    symbol = sign
+                    decimals = "2"
+                })
+            }
+            DropdownMenuItem(text = { Text("Autre devise") }, onClick = {
+                custom = true
+                menu = false
+                code = ""
+                symbol = ""
+            })
+        }
+    }
+    if (custom) OutlinedTextField(value = code, onValueChange = { code = it },
+        label = { Text("Code de 3 à 8 caractères") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        OutlinedTextField(value = symbol, onValueChange = { symbol = it },
+            label = { Text("Symbole") }, singleLine = true, modifier = Modifier.weight(1f))
+        OutlinedTextField(value = decimals, onValueChange = { decimals = it },
+            label = { Text("Décimales (0–6)") }, singleLine = true, modifier = Modifier.weight(1f))
+    }
+    Button(onClick = { if (!active.sameUnit(draft) && draft.valid()) confirm = true else save(false) },
+        modifier = Modifier.fillMaxWidth()) { Text("Enregistrer les paramètres") }
+    if (confirm) AlertDialog(
+        onDismissRequest = { confirm = false },
+        title = { Text("Changer la devise ou les décimales ?") },
+        text = { Text("Les prix des offres Internet et Media seront remis à zéro. Les anciens codes dédiés resteront valables. Aucune conversion de crédit.") },
+        confirmButton = { TextButton(onClick = { save(true) }) { Text("Confirmer") } },
+        dismissButton = { TextButton(onClick = { confirm = false }) { Text("Annuler") } },
+    )
+    if (active.enabled && active == draft) {
+        SectionTitle("Créer des coupons · " + active.code)
+        Text("Dans Vouchers, indiquez un prix positif pour vendre une offre. À zéro, elle reste disponible par code dédié.")
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedTextField(value = amount, onValueChange = { amount = it },
+                label = { Text("Montant · " + active.symbol) }, singleLine = true, modifier = Modifier.weight(1f))
+            OutlinedTextField(value = count, onValueChange = { count = it },
+                label = { Text("Nombre (1–100)") }, singleLine = true, modifier = Modifier.weight(1f))
+        }
+        Button(onClick = {
+            val result = store.generateCreditVouchers(amount, count.toIntOrNull() ?: 0,
+                System.currentTimeMillis(), active.key())
+            onMessage(result.message)
+            if (result.success) {
+                amount = ""
+                inventoryLimit = maxOf(30, count.toIntOrNull() ?: 1)
+            }
+        }, modifier = Modifier.fillMaxWidth()) { Text("Générer les codes") }
+    } else if (active != draft) {
+        Text("Enregistrez vos réglages avant de générer des coupons.")
+    }
+    val inventory = book.vouchers.values.toList().asReversed()
+    if (inventory.isNotEmpty()) SectionTitle("Coupons de crédit · " + inventory.size)
+    inventory.take(inventoryLimit).forEach { v ->
+        HorizontalDivider()
+        SelectionContainer { Text(v.code + " · " + v.label()) }
+        if (v.redeemedByAccount.isNotEmpty()) Text("Utilisé par " + v.redeemedByAccount)
+        else TextButton(onClick = { onMessage(store.setCreditVoucherEnabled(v.code, !v.enabled).message) }) {
+            Text(if (v.enabled) "Disponible · désactiver" else "Désactivé · réactiver")
+        }
+    }
+    if (inventory.size > inventoryLimit)
+        TextButton(onClick = { inventoryLimit += 30 }) { Text("Plus de coupons") }
+    if (book.entries.isNotEmpty()) {
+        SectionTitle("Mouvements de crédit")
+        OutlinedTextField(value = filter, onValueChange = { filter = it.trim() },
+            label = { Text("Filtrer par numéro de compte") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+        val history = book.entries.asReversed().filter { filter.isEmpty() || it.number == filter }
+        history.take(historyLimit).forEach {
+            HorizontalDivider()
+            Text(formatDate(it.atMillis) + " · N° " + it.number)
+            Text(it.label())
+        }
+        if (history.size > historyLimit)
+            TextButton(onClick = { historyLimit += 30 }) { Text("Plus d’opérations") }
+    }
+}
+
+
+@Composable
 private fun VoucherEditor(
     state: CybercafeState,
     onMessage: (String) -> Unit,
@@ -520,7 +646,7 @@ private fun VoucherEditor(
     var up by remember { mutableStateOf("1") }
     var quota by remember { mutableStateOf("12") }
     var days by remember { mutableStateOf("30") }
-    var price by remember { mutableStateOf("") }
+    var price by remember(state.credit.config.key()) { mutableStateOf("") }
     var kind by remember { mutableStateOf(VoucherKind.DATA) }
     var choosingKind by remember { mutableStateOf(false) }
     var voucherCount by remember { mutableStateOf("1") }
@@ -533,7 +659,7 @@ private fun VoucherEditor(
         up = (offer.uploadBps / 1_000_000L).toString()
         quota = (offer.quotaBytes / 1_000_000_000L).toString()
         days = offer.durationDays.toString()
-        price = if (offer.priceXpf == 0) "" else offer.priceXpf.toString()
+        price = offer.tariff()
         kind = offer.kind
     }
 
@@ -610,8 +736,9 @@ private fun VoucherEditor(
     )
     OutlinedTextField(
         value = price,
-        onValueChange = { price = it.filter(Char::isDigit) },
-        label = { Text("Prix FCFP (facultatif)") },
+        onValueChange = { price = it },
+        singleLine = true,
+        label = { Text("Prix · " + state.credit.config.code + " (0 = code seul)") },
         modifier = Modifier.fillMaxWidth(),
     )
 
@@ -634,8 +761,10 @@ private fun VoucherEditor(
                         (quota.toLongOrNull() ?: 0L) * 1_000_000_000L
                     },
                     durationDays = days.toIntOrNull() ?: 0,
-                    priceXpf = price.toIntOrNull() ?: 0,
+                    priceXpf = 0,
+                    price = price.trim().ifEmpty { "0" },
                 ),
+                state.credit.config.key(),
             )
             onMessage(result.message)
             if (result.success) resetOfferForm()
@@ -665,11 +794,11 @@ private fun VoucherEditor(
         Text(offer.name, style = ShizziTheme.typography.heading)
         Text(
             if (offer.kind == VoucherKind.DATA_EXTENSION) {
-                "Prolongation Data · +${offer.durationDays} j · ${formatXpf(offer.priceXpf)}"
+                "Prolongation Data · +${offer.durationDays} j · ${state.credit.config.snapshot(offer.tariff())}"
             } else {
                 val volume = if (offer.kind == VoucherKind.UNLIMITED) "Illimité" else formatBytes(offer.quotaBytes)
                 val rate = "${formatMbps(offer.downloadBps)} ↓ / ${formatMbps(offer.uploadBps)} ↑"
-                val priceLabel = if (offer.priceXpf > 0) " · ${formatXpf(offer.priceXpf)}" else ""
+                val priceLabel = if ((state.credit.config.units(offer.tariff()) ?: 0L) > 0L) " · ${state.credit.config.snapshot(offer.tariff())}" else ""
                 "$rate · $volume\n${offer.durationDays} jours$priceLabel"
             },
         )
@@ -804,7 +933,7 @@ private fun MediaVoucherEditor(
     var offerName by remember { mutableStateOf("") }
     var durationValue by remember { mutableStateOf("30") }
     var durationInHours by remember { mutableStateOf(false) }
-    var price by remember { mutableStateOf("") }
+    var price by remember(state.credit.config.key()) { mutableStateOf("") }
     var voucherCount by remember { mutableStateOf("1") }
     var lastGenerated by remember { mutableStateOf("") }
 
@@ -818,7 +947,7 @@ private fun MediaVoucherEditor(
             durationInHours = true
             durationValue = (offer.durationMinutes / 60L).coerceAtLeast(1L).toString()
         }
-        price = if (offer.priceXpf == 0) "" else offer.priceXpf.toString()
+        price = offer.tariff()
     }
 
     fun resetForm() {
@@ -858,8 +987,9 @@ private fun MediaVoucherEditor(
     }
     OutlinedTextField(
         value = price,
-        onValueChange = { price = it.filter(Char::isDigit) },
-        label = { Text("Prix FCFP (facultatif)") },
+        onValueChange = { price = it },
+        singleLine = true,
+        label = { Text("Prix · " + state.credit.config.code + " (0 = code seul)") },
         modifier = Modifier.fillMaxWidth(),
     )
 
@@ -879,8 +1009,10 @@ private fun MediaVoucherEditor(
                     id = id,
                     name = offerName.trim(),
                     durationMinutes = durationMinutes,
-                    priceXpf = price.toIntOrNull() ?: 0,
+                    priceXpf = 0,
+                    price = price.trim().ifEmpty { "0" },
                 ),
+                state.credit.config.key(),
             )
             onMessage(result.message)
             if (result.success) resetForm()
@@ -907,7 +1039,7 @@ private fun MediaVoucherEditor(
         Text(offer.name, style = ShizziTheme.typography.heading)
         Text(
             "Durée : " + formatMediaDuration(offer.durationMinutes) +
-                if (offer.priceXpf > 0) " · " + formatXpf(offer.priceXpf) else "",
+                if ((state.credit.config.units(offer.tariff()) ?: 0L) > 0L) " · " + state.credit.config.snapshot(offer.tariff()) else "",
         )
         Row(horizontalArrangement = Arrangement.spacedBy(ShizziTheme.spacing.xs)) {
             TextButton(onClick = { loadOffer(offer) }) {
@@ -1170,9 +1302,6 @@ private fun formatMediaDuration(minutes: Long): String {
         else -> value.toString() + " minute(s)"
     }
 }
-
-private fun formatXpf(value: Int): String =
-    NumberFormat.getIntegerInstance(Locale.FRANCE).format(value) + " FCFP"
 
 private fun formatDate(epochMillis: Long): String {
     if (epochMillis <= 0L) return "—"

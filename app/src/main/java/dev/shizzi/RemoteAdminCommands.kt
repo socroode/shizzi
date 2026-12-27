@@ -17,8 +17,33 @@ fun processRemoteAdminCommand(
     fun outcome(result: RuleOutcome): AdminCommandResult =
         AdminCommandResult(command.id, result.success, result.message)
 
+    // Old Admin APKs send integer XPF only. Never let them round an existing
+    // decimal price, or silently reinterpret one currency as another.
+    fun priceUnit(media: Boolean): String {
+        if (params.has("price")) return params.getString("unit")
+        val s = store.state.value
+        val id = params.optString("id").trim().lowercase(Locale.ROOT)
+        val exact = if (media) s.mediaOffers[id]?.price else s.offers[id]?.price
+        require(s.credit.config.code == "XPF" && exact.isNullOrEmpty()) {
+            "Modifiez ce tarif dans l’administration Web ou sur le routeur."
+        }
+        return s.credit.config.key()
+    }
+
     return runCatching {
         when (command.action) {
+            "credit.configure" -> outcome(store.setCreditConfig(
+                CreditConfig(params.getBoolean("enabled"), params.getString("code"),
+                    params.getString("symbol"), params.getInt("decimals")),
+                params.optBoolean("resetPrices"), params.getString("unit"),
+            ))
+            "credit.generate" -> outcome(store.generateCreditVouchers(
+                params.getString("amount"), params.getInt("count"), nowMillis, params.getString("unit"),
+            ))
+            "credit.enable" -> outcome(store.setCreditVoucherEnabled(
+                params.getString("code"), params.getBoolean("enabled"),
+            ))
+
             "camera.enroll" -> {
                 val client = associatedClients.singleOrNull { it.ip == params.optString("ip") && it.mac == params.optString("mac") }
                 if (client == null) AdminCommandResult(command.id, false, "Caméra absente ou identité modifiée. Actualisez puis réessayez.")
@@ -106,7 +131,9 @@ fun processRemoteAdminCommand(
                             quotaBytes = params.optLong("quotaBytes"),
                             durationDays = params.optInt("durationDays"),
                             priceXpf = params.optInt("priceXpf"),
+                            price = params.optString("price"),
                         ),
+                        priceUnit(false),
                     ),
                 )
             }
@@ -162,7 +189,9 @@ fun processRemoteAdminCommand(
                         name = params.optString("name"),
                         durationMinutes = params.optLong("durationMinutes"),
                         priceXpf = params.optInt("priceXpf"),
+                        price = params.optString("price"),
                     ),
+                    priceUnit(true),
                 ),
             )
 

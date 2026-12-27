@@ -53,7 +53,7 @@ class CybercafeModelTest {
 
         val migrated = decodeCybercafeState(raw)
 
-        assertEquals(5, migrated.schemaVersion)
+        assertEquals(6, migrated.schemaVersion)
         assertEquals("RONIU", migrated.accounts.getValue("1001").name)
         assertTrue(migrated.vouchers.containsKey("SHZ-ABCD-EFGH"))
         assertEquals("Shizzi Hotspot", migrated.portal.title)
@@ -103,7 +103,7 @@ class CybercafeModelTest {
 
         val migrated = decodeCybercafeState(raw)
 
-        assertEquals(5, migrated.schemaVersion)
+        assertEquals(6, migrated.schemaVersion)
         assertEquals("TEKOMOPAO WIFI1", migrated.portal.title)
         assertEquals("<html><body>{{CONTENT}}</body></html>", migrated.portal.html)
         assertEquals(7_000_000_000L, migrated.accounts.getValue("1001").dataBalanceBytes)
@@ -305,7 +305,7 @@ class CybercafeModelTest {
 
         val decoded = decodeCybercafeState(encodeCybercafeState(state))
 
-        assertEquals(5, decoded.schemaVersion)
+        assertEquals(6, decoded.schemaVersion)
         assertEquals(123_456L, decoded.accounts.getValue("1001").mediaUntilMillis)
         assertEquals(90L, decoded.mediaOffers.getValue("media-custom").durationMinutes)
         assertEquals(90L, decoded.mediaVouchers.getValue("MEDIA90").snapshotDurationMinutes)

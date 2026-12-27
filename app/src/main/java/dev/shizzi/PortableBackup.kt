@@ -69,7 +69,17 @@ internal object BackupFormat {
 
     fun validateState(raw: JSONObject): CybercafeState {
         val state = decodeCybercafeState(raw.toString())
-        require(equivalent(raw, JSONObject(encodeCybercafeState(state))))
+        val roundTrip = JSONObject(encodeCybercafeState(state))
+        when (raw.getInt("schemaVersion")) {
+            5 -> {
+                require(!raw.has("credit"))
+                roundTrip.remove("credit")
+                roundTrip.put("schemaVersion", 5)
+            }
+            6 -> state.validateCredit()
+            else -> error("Version de sauvegarde non prise en charge.")
+        }
+        require(equivalent(raw, roundTrip))
         val hash = Regex("[0-9a-fA-F]{64}")
         val rounds = setOf(0, CybercafeSecurity.PIN_KDF_ITERATIONS)
         for (a in state.accounts.values) {

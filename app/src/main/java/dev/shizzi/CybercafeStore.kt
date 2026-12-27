@@ -162,6 +162,7 @@ class CybercafeStore internal constructor(private val preferences: SharedPrefere
         if (!state.value.accounts.containsKey(number)) {
             return RuleOutcome(state.value, false, "Compte introuvable.")
         }
+        if (state.value.credit.balance(number) != 0L) return state.value.reject("Impossible de supprimer un compte avec du crédit.")
         val remainingDevices = state.value.devices.filterValues { it.accountNumber != number }
         return commit(
             RuleOutcome(
@@ -177,6 +178,65 @@ class CybercafeStore internal constructor(private val preferences: SharedPrefere
     }
 
     @Synchronized
+    fun setCreditConfig(next: CreditConfig, resetPrices: Boolean = false, expectedUnit: String? = null): RuleOutcome {
+        val s = state.value
+        val old = s.credit.config
+        val config = next.copy(code = CreditConfig.canonical(next.code), symbol = next.symbol.trim())
+        if (!config.valid()) return s.reject("Devise, symbole ou précision invalide.")
+        if (expectedUnit != null && expectedUnit != old.key()) return s.reject("Devise modifiée. Actualisez.")
+        val change = !old.sameUnit(config)
+        if (change && s.credit.hasOutstanding())
+            return s.reject("Changement bloqué. Il reste du crédit ou des coupons actifs non utilisés.")
+        if (change && !resetPrices)
+            return s.reject("Confirmez la remise à zéro des prix pour changer de devise ou de précision.")
+        val updated = s.copy(
+            credit = s.credit.copy(config = config),
+            offers = if (!change) s.offers else s.offers.mapValues { it.value.copy(priceXpf = 0, price = "") },
+            mediaOffers = if (!change) s.mediaOffers else s.mediaOffers.mapValues { it.value.copy(priceXpf = 0, price = "") },
+        )
+        return commit(RuleOutcome(updated, true, if (change) "Devise enregistrée. Renseignez les nouveaux prix."
+            else "Paramètres de crédit enregistrés."))
+    }
+
+    @Synchronized
+    fun generateCreditVouchers(amount: String, count: Int, now: Long, expectedUnit: String): RuleOutcome {
+        val s = state.value
+        val config = s.credit.config
+        if (!config.enabled || expectedUnit != config.key()) return s.reject("Crédit inactif ou devise modifiée.")
+        val units = config.units(amount)?.takeIf { it > 0 } ?: return s.reject("Montant de crédit invalide.")
+        if (count !in 1..100) return s.reject("Choisissez de 1 à 100 coupons.")
+        val updated = s.credit.vouchers.toMutableMap()
+        repeat(count) {
+            var code: String
+            do { code = newVoucherCode() } while (code in updated || code in s.vouchers || code in s.mediaVouchers)
+            updated[code] = CreditVoucher(code, units, config.code, config.decimals, now)
+        }
+        return commit(RuleOutcome(s.copy(credit = s.credit.copy(vouchers = updated)), true,
+            "$count coupon(s) de " + config.format(units) + " généré(s)."))
+    }
+
+    @Synchronized
+    fun setCreditVoucherEnabled(code: String, enabled: Boolean): RuleOutcome {
+        val s = state.value
+        val v = s.credit.vouchers[code] ?: return s.reject("Coupon de crédit introuvable.")
+        if (v.redeemedByAccount.isNotBlank()) return s.reject("Voucher déjà utilisé.")
+        if (enabled && !v.matches(s.credit.config)) return s.reject("Devise incompatible.")
+        val changed = s.credit.vouchers + (code to v.copy(enabled = enabled))
+        return commit(RuleOutcome(s.copy(credit = s.credit.copy(vouchers = changed)), true, "Coupon mis à jour."))
+    }
+
+    @Synchronized
+    fun purchaseClaim(id: String, number: String, quote: String, revision: String, now: Long,
+                      mediaEnabled: Boolean): RuleOutcome {
+        val current = state.value
+        val result = current.buyWithCredit(id, number, quote, revision, now, mediaEnabled)
+        // A repeated request returns its durable receipt without another write.
+        if (!result.success || result.state === current) return result
+        return commit(result)
+    }
+
+
+    @Synchronized
     fun generateVouchers(offerId: String, count: Int, nowMillis: Long): List<Voucher> {
         val current = state.value
         val offer = current.offers[offerId] ?: return emptyList()
@@ -187,7 +247,7 @@ class CybercafeStore internal constructor(private val preferences: SharedPrefere
                 do {
                     code = newVoucherCode()
                 } while (
-                    current.vouchers.containsKey(code) ||
+                    current.credit.vouchers.containsKey(code) || current.vouchers.containsKey(code) ||
                         current.mediaVouchers.containsKey(code) ||
                         any { it.code == code }
                 )
@@ -204,6 +264,7 @@ class CybercafeStore internal constructor(private val preferences: SharedPrefere
                         snapshotQuotaBytes = offer.quotaBytes,
                         snapshotDurationDays = offer.durationDays,
                         snapshotPriceXpf = offer.priceXpf,
+                        snapshotTariff = current.credit.config.snapshot(offer.tariff()),
                     ),
                 )
             }
@@ -256,7 +317,7 @@ class CybercafeStore internal constructor(private val preferences: SharedPrefere
         var code: String
         do {
             code = newVoucherCode()
-        } while (current.vouchers.containsKey(code) || current.mediaVouchers.containsKey(code))
+        } while (current.credit.vouchers.containsKey(code) || current.vouchers.containsKey(code) || current.mediaVouchers.containsKey(code))
         val voucher = Voucher(
             code = code,
             offerId = offer.id,
@@ -269,6 +330,7 @@ class CybercafeStore internal constructor(private val preferences: SharedPrefere
             snapshotQuotaBytes = offer.quotaBytes,
             snapshotDurationDays = offer.durationDays,
             snapshotPriceXpf = offer.priceXpf,
+            snapshotTariff = current.credit.config.snapshot(offer.tariff()),
         )
         val issued = current.copy(vouchers = current.vouchers + (code to voucher))
         val redeemed = CybercafeRules.redeemVoucher(issued, number, code, nowMillis)
@@ -301,7 +363,7 @@ class CybercafeStore internal constructor(private val preferences: SharedPrefere
         var code: String
         do {
             code = newVoucherCode()
-        } while (current.vouchers.containsKey(code) || current.mediaVouchers.containsKey(code))
+        } while (current.credit.vouchers.containsKey(code) || current.vouchers.containsKey(code) || current.mediaVouchers.containsKey(code))
         val voucher = MediaVoucher(
             code = code,
             offerId = offer.id,
@@ -310,6 +372,7 @@ class CybercafeStore internal constructor(private val preferences: SharedPrefere
             snapshotName = offer.name,
             snapshotDurationMinutes = offer.durationMinutes,
             snapshotPriceXpf = offer.priceXpf,
+            snapshotTariff = current.credit.config.snapshot(offer.tariff()),
         )
         val issued = current.copy(mediaVouchers = current.mediaVouchers + (code to voucher))
         val redeemed = CybercafeRules.redeemMediaVoucher(issued, number, code, nowMillis)
@@ -445,7 +508,10 @@ class CybercafeStore internal constructor(private val preferences: SharedPrefere
     }
 
     @Synchronized
-    fun upsertOffer(offer: Offer): RuleOutcome {
+    fun upsertOffer(offer: Offer, expectedUnit: String? = null): RuleOutcome {
+        val config = state.value.credit.config
+        if (expectedUnit != null && expectedUnit != config.key()) return state.value.reject("Devise modifiée. Actualisez.")
+        val amount = config.normalized(offer.tariff()) ?: return state.value.reject("Prix invalide pour la devise choisie.")
         val id = offer.id.trim().lowercase()
         if (id.isBlank() || offer.name.isBlank()) {
             return RuleOutcome(state.value, false, "Nom d'offre invalide.")
@@ -457,6 +523,8 @@ class CybercafeStore internal constructor(private val preferences: SharedPrefere
             return RuleOutcome(state.value, false, "Durée ou prix invalide.")
         }
         val normalized = offer.copy(
+            priceXpf = config.legacyXpf(amount),
+            price = if (config.code == "XPF" && config.units(config.legacyXpf(amount).toString()) == config.units(amount)) "" else amount,
             id = id,
             name = offer.name.trim(),
             quotaBytes = if (offer.kind == VoucherKind.DATA) offer.quotaBytes else 0L,
@@ -488,7 +556,10 @@ class CybercafeStore internal constructor(private val preferences: SharedPrefere
     }
 
     @Synchronized
-    fun upsertMediaOffer(offer: MediaOffer): RuleOutcome {
+    fun upsertMediaOffer(offer: MediaOffer, expectedUnit: String? = null): RuleOutcome {
+        val config = state.value.credit.config
+        if (expectedUnit != null && expectedUnit != config.key()) return state.value.reject("Devise modifiée. Actualisez.")
+        val amount = config.normalized(offer.tariff()) ?: return state.value.reject("Prix invalide pour la devise choisie.")
         val id = offer.id.trim().lowercase()
         if (id.isBlank() || offer.name.isBlank()) {
             return RuleOutcome(state.value, false, "Nom d'offre Media invalide.")
@@ -500,6 +571,8 @@ class CybercafeStore internal constructor(private val preferences: SharedPrefere
             return RuleOutcome(state.value, false, "Prix Media invalide.")
         }
         val normalized = offer.copy(
+            priceXpf = config.legacyXpf(amount),
+            price = if (config.code == "XPF" && config.units(config.legacyXpf(amount).toString()) == config.units(amount)) "" else amount,
             id = id,
             name = offer.name.trim(),
         )
@@ -544,7 +617,7 @@ class CybercafeStore internal constructor(private val preferences: SharedPrefere
                 do {
                     code = newVoucherCode()
                 } while (
-                    current.vouchers.containsKey(code) ||
+                    current.credit.vouchers.containsKey(code) || current.vouchers.containsKey(code) ||
                         current.mediaVouchers.containsKey(code) ||
                         any { it.code == code }
                 )
@@ -557,6 +630,7 @@ class CybercafeStore internal constructor(private val preferences: SharedPrefere
                         snapshotName = offer.name,
                         snapshotDurationMinutes = offer.durationMinutes,
                         snapshotPriceXpf = offer.priceXpf,
+                        snapshotTariff = current.credit.config.snapshot(offer.tariff()),
                     ),
                 )
             }
@@ -721,8 +795,13 @@ class CybercafeStore internal constructor(private val preferences: SharedPrefere
     @Synchronized
     internal fun restorePortable(value: CybercafeState) {
         // Live datapath epochs cannot be reused after a migration.
+        value.validateCredit()
+        check(preferences.edit().putString(KEY_STATE, encodeCybercafeState(value))
+            .remove("claim_receipts").putString("usage_checkpoint", "{}").commit())
         usageCheckpoint = "{}"
-        persist(value)
+        usageDirty = false
+        mutableState.value = value
+        mutablePolicyRevision.value += 1
     }
 
     private fun persist(value: CybercafeState) {
@@ -749,6 +828,7 @@ class CybercafeStore internal constructor(private val preferences: SharedPrefere
 internal fun encodeCybercafeState(state: CybercafeState): String =
     JSONObject().apply {
         put("schemaVersion", state.schemaVersion)
+        put("credit", state.credit.json())
         put("cameras", JSONArray().apply { state.cameras.values.forEach { camera ->
             put(JSONObject().put("accountNumber", camera.accountNumber).put("mac", camera.mac).put("enrollmentId", camera.enrollmentId))
         } })
@@ -777,6 +857,7 @@ internal fun encodeCybercafeState(state: CybercafeState): String =
                     put("quotaBytes", offer.quotaBytes)
                     put("durationDays", offer.durationDays)
                     put("priceXpf", offer.priceXpf)
+                    if (offer.price.isNotEmpty()) put("price", offer.price)
                 })
             }
         })
@@ -824,6 +905,7 @@ internal fun encodeCybercafeState(state: CybercafeState): String =
                     put("snapshotQuotaBytes", voucher.snapshotQuotaBytes)
                     put("snapshotDurationDays", voucher.snapshotDurationDays)
                     put("snapshotPriceXpf", voucher.snapshotPriceXpf)
+                    if (voucher.snapshotTariff.isNotEmpty()) put("snapshotTariff", voucher.snapshotTariff)
                 })
             }
         })
@@ -834,6 +916,7 @@ internal fun encodeCybercafeState(state: CybercafeState): String =
                     put("name", offer.name)
                     put("durationMinutes", offer.durationMinutes)
                     put("priceXpf", offer.priceXpf)
+                    if (offer.price.isNotEmpty()) put("price", offer.price)
                 })
             }
         })
@@ -850,6 +933,7 @@ internal fun encodeCybercafeState(state: CybercafeState): String =
                     put("snapshotName", voucher.snapshotName)
                     put("snapshotDurationMinutes", voucher.snapshotDurationMinutes)
                     put("snapshotPriceXpf", voucher.snapshotPriceXpf)
+                    if (voucher.snapshotTariff.isNotEmpty()) put("snapshotTariff", voucher.snapshotTariff)
                 })
             }
         })
@@ -867,8 +951,9 @@ internal fun encodeCybercafeState(state: CybercafeState): String =
     }.toString()
 
 internal fun decodeCybercafeState(raw: String?): CybercafeState {
-    val root = runCatching { JSONObject(raw.orEmpty()) }.getOrNull()
-        ?: return CybercafeState()
+    if (raw.isNullOrBlank()) return CybercafeState()
+    val root = JSONObject(raw)
+    require(root.optInt("schemaVersion") <= 6 && (!root.has("credit") || root.optInt("schemaVersion") == 6))
 
     val offers = linkedMapOf<String, Offer>()
     root.optJSONArray("offers")?.forEachObject { item ->
@@ -885,6 +970,7 @@ internal fun decodeCybercafeState(raw: String?): CybercafeState {
             quotaBytes = item.optLong("quotaBytes"),
             durationDays = item.optInt("durationDays"),
             priceXpf = item.optInt("priceXpf"),
+            price = item.optString("price"),
         )
     }
 
@@ -936,6 +1022,7 @@ internal fun decodeCybercafeState(raw: String?): CybercafeState {
             snapshotQuotaBytes = item.optLong("snapshotQuotaBytes"),
             snapshotDurationDays = item.optInt("snapshotDurationDays"),
             snapshotPriceXpf = item.optInt("snapshotPriceXpf"),
+            snapshotTariff = item.optString("snapshotTariff"),
         )
     }
 
@@ -948,6 +1035,7 @@ internal fun decodeCybercafeState(raw: String?): CybercafeState {
             name = item.optString("name"),
             durationMinutes = item.optLong("durationMinutes"),
             priceXpf = item.optInt("priceXpf"),
+            price = item.optString("price"),
         )
     }
 
@@ -966,6 +1054,7 @@ internal fun decodeCybercafeState(raw: String?): CybercafeState {
             snapshotName = item.optString("snapshotName"),
             snapshotDurationMinutes = item.optLong("snapshotDurationMinutes"),
             snapshotPriceXpf = item.optInt("snapshotPriceXpf"),
+            snapshotTariff = item.optString("snapshotTariff"),
         )
     }
 
@@ -1024,8 +1113,9 @@ internal fun decodeCybercafeState(raw: String?): CybercafeState {
 
     return CybercafeState(
         cameras = cameras,
-        schemaVersion = 5,
-        offers = if (offers.isEmpty() && !(root.optInt("schemaVersion") == 5 && root.optJSONArray("offers")?.length() == 0)) defaultOffers() else offers,
+        schemaVersion = 6,
+        credit = if (root.optInt("schemaVersion") == 6) readCredit(root.getJSONObject("credit")) else CreditBook(),
+        offers = if (offers.isEmpty() && !(root.optInt("schemaVersion") >= 5 && root.optJSONArray("offers")?.length() == 0)) defaultOffers() else offers,
         accounts = accounts,
         vouchers = vouchers,
         mediaOffers = mediaOffers,
@@ -1033,7 +1123,7 @@ internal fun decodeCybercafeState(raw: String?): CybercafeState {
         devices = devices,
         portal = portal,
         remoteAdmin = remoteAdmin,
-    )
+    ).also { if (root.optInt("schemaVersion") >= 6) it.validateCredit() }
 }
 
 private inline fun JSONArray.forEachObject(block: (JSONObject) -> Unit) {

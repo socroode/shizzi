@@ -218,17 +218,17 @@ class SessionService : Service() {
 
                     if (snapshot.portalRechargeClaims.isNotEmpty()) {
                         pendingResults = pendingResults + snapshot.portalRechargeClaims.map { claim ->
-                            val outcome = store.redeemVoucherClaim(
-                                claim.id,
-                                claim.accountNumber,
-                                claim.code,
-                                now,
-                            )
-                            if (!outcome.success) {
-                                SessionLog.warn(
-                                    "voucher ${claim.code} rejected for " +
-                                        "${claim.accountNumber}: ${outcome.message}",
-                                )
+                            val outcome = try {
+                                if (claim.purchaseRevision.isNotEmpty()) {
+                                    store.purchaseClaim(claim.id, claim.accountNumber, claim.code,
+                                        claim.purchaseRevision, now, MediaPrefs.isEnabled(this@SessionService))
+                                } else {
+                                    store.redeemVoucherClaim(claim.id, claim.accountNumber, claim.code, now)
+                                }
+                            } catch (failure: Exception) {
+                                SessionLog.warn("account operation failed: " + failure.javaClass.simpleName)
+                                RuleOutcome(store.state.value, false,
+                                    "Enregistrement non confirmé. Vérifiez le solde avant de réessayer.")
                             }
                             PortalClaimResult(
                                 ip = claim.ip,

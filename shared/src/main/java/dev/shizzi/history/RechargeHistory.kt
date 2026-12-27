@@ -27,6 +27,7 @@ object RechargeHistory {
         val priceXpf: Long?,
         val downloadBps: Long?,
         val uploadBps: Long?,
+        val originalTariff: String = "",
     ) {
         fun format(date: (Long) -> String): String = buildList {
             add(kind.label + if (name.isNotBlank()) " · $name" else "")
@@ -47,7 +48,7 @@ object RechargeHistory {
             if (downloadBps != null || uploadBps != null) {
                 add("Débit : ↓ ${rate(downloadBps)} · ↑ ${rate(uploadBps)}")
             }
-            add(if (priceXpf == null) "Tarif d'origine non renseigné" else {
+            add(if (originalTariff.isNotEmpty()) "Tarif du coupon · $originalTariff" else if (priceXpf == null) "Tarif d'origine non renseigné" else {
                 "Tarif du coupon : " + NumberFormat.getIntegerInstance(Locale.FRANCE).format(priceXpf) + " F CFP"
             })
         }.joinToString("\n")
@@ -113,6 +114,7 @@ object RechargeHistory {
                     durationDays = if (isMedia) null else detail("snapshotDurationDays"),
                     durationMinutes = if (isMedia) detail("snapshotDurationMinutes") else null,
                     priceXpf = detail("snapshotPriceXpf"),
+                    originalTariff = if (original) voucher.optString("snapshotTariff") else "",
                     downloadBps = if (hasDataLimits) detail("snapshotDownloadBps") else null,
                     uploadBps = if (hasDataLimits) detail("snapshotUploadBps") else null,
                 )

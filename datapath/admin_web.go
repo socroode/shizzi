@@ -41,9 +41,9 @@ const adminWebHTML = `<!doctype html>
 <title>Shizzi Admin Web</title>
 <style nonce="__SHIZZI_NONCE__">
 :root{color-scheme:light dark;font-family:system-ui,sans-serif}body{max-width:52rem;margin:2rem auto;padding:0 1rem}form,section{border:1px solid #8886;border-radius:12px;padding:1rem;margin:1rem 0}label,input,button{display:block;font:inherit}input{box-sizing:border-box;width:100%;padding:.7rem;margin:.4rem 0 1rem}button{padding:.6rem 1rem;margin:.5rem 0;cursor:pointer}button:disabled{opacity:.5}li{padding:.3rem 0;overflow-wrap:anywhere}#message{overflow-wrap:anywhere}small{opacity:.8}
-details{padding:.65rem;border-bottom:1px solid #8886}summary{font-weight:600;cursor:pointer}textarea,select{width:100%;box-sizing:border-box;padding:.6rem;font:inherit}pre{white-space:pre-wrap;overflow-wrap:anywhere}#message{position:sticky;top:0;background:Canvas;z-index:1;padding:.5rem}button{display:inline-block;margin:.3rem;border-radius:.5rem;border:1px solid #8889}
+[hidden]{display:none!important}details{padding:.65rem;border-bottom:1px solid #8886}summary{font-weight:600;cursor:pointer}textarea,select{width:100%;box-sizing:border-box;padding:.6rem;font:inherit}pre{white-space:pre-wrap;overflow-wrap:anywhere}#message{position:sticky;top:0;background:Canvas;z-index:1;padding:.5rem}button{display:inline-block;margin:.3rem;border-radius:.5rem;border:1px solid #8889}
 </style></head><body>
-<h1>Shizzi Admin Web</h1><small>Administration locale · 0.4.3.5.10.10 · Vérifiez le certificat avec le code de sécurité affiché sur le routeur.</small>
+<h1>Shizzi Admin Web</h1><small>Administration locale · 0.4.3.5.10.10.01 · Vérifiez le certificat avec le code de sécurité affiché sur le routeur.</small>
 <p id="message" role="status" aria-live="polite"></p>
 <form id="login" autocomplete="off">
 <label for="username">Identifiant administrateur</label><input id="username" required autocomplete="username">
@@ -133,6 +133,8 @@ function editor(parent,action,fields,initial={},fixed={},caption='Enregistrer',w
   const unit={downloadBps:1000000,uploadBps:1000000,quotaBytes:1000000000}[key]||1;
   if(type==='number'){el.step=String(1/unit);el.min=min;el.max=['durationDays','priceXpf'].includes(key)?2147483647:Number.MAX_SAFE_INTEGER;}
   el.required=!['html','message','allowedAccounts'].includes(key);
+  if(key==='price'||key==='amount')el.inputMode='decimal';
+  if(key==='count')el.max=100;
   el.autocomplete='off';
   if(initial[key]!=null)el.value=unit===1?initial[key]:initial[key]/unit;
   inputs.push([key,el,unit]);l.append(el);f.append(l);
@@ -157,15 +159,69 @@ function editor(parent,action,fields,initial={},fixed={},caption='Enregistrer',w
  };
  parent.append(f);
 }
-function planEditor(root,media,plan){
+function denomination(c){return c.code+':'+c.decimals;}
+function showPrice(plan,state){
+ const price=String(plan.price??plan.priceXpf??'0').replace('.',',');
+ return price+' '+(state.credit?.symbol||'F')+(/^0+(,0+)?$/.test(price)?' · code seul':'');
+}
+function creditTools(parent,c){
+ if(!c)return;
+ const root=panel(parent,'Crédit prépayé · '+c.code+(c.enabled?' · actif':' · inactif'));
+ const info=document.createElement('p');
+ info.textContent='Une devise pour tous les comptes. Pour vendre une offre, indiquez un prix positif. À zéro, elle reste accessible par code dédié.';
+ root.append(info);
+ const f=document.createElement('form');
+ root.append(f);
+ function field(label,el){
+  const l=document.createElement('label');l.textContent=label;l.append(el);f.append(l);return el;
+ }
+ function input(label,value){
+  const el=field(label,document.createElement('input'));el.value=value;el.required=true;return el;
+ }
+ const on=field('Achats par crédit',document.createElement('select'));
+ on.add(new Option('Désactivés','0'));on.add(new Option('Activés','1'));on.value=c.enabled?'1':'0';
+ const presets={XPF:'F',XOF:'F CFA',EUR:'€',USD:'US$',CNY:'¥'};
+ const selector=field('Devise du routeur',document.createElement('select'));
+ for(const [key,sign] of Object.entries(presets))selector.add(new Option(key+' · '+sign,key));
+ selector.add(new Option('Autre devise',''));
+ selector.value=Object.prototype.hasOwnProperty.call(presets,c.code)?c.code:'';
+ const code=input('Code personnalisé',c.code),symbol=input('Symbole',c.symbol),dec=input('Décimales de 0 à 6',c.decimals);
+ code.maxLength=8;symbol.maxLength=12;dec.type='number';dec.min=0;dec.max=6;
+ function custom(){code.parentElement.hidden=!!selector.value;code.disabled=!!selector.value;}
+ custom();
+ selector.onchange=()=>{
+  code.value=selector.value;symbol.value=presets[selector.value]||'';dec.value=2;custom();
+ };
+ const save=document.createElement('button');save.textContent='Enregistrer les paramètres de crédit';f.append(save);
+ f.onsubmit=e=>{
+  e.preventDefault();
+  const next={unit:denomination(c),enabled:on.value==='1',code:(selector.value||code.value).trim().toUpperCase(),symbol:symbol.value.trim(),decimals:dec.valueAsNumber};
+  next.resetPrices=denomination(next)!==next.unit;
+  if(next.resetPrices&&!confirm('Tous les prix Internet et Media seront remis à zéro. Les codes dédiés seront conservés. Continuer ?'))return;
+  execute('credit.configure',next);
+ };
+ if(c.enabled)editor(root,'credit.generate',[
+  ['amount','Montant du coupon ('+c.code+')'],['count','Nombre de coupons (1 à 100)','number',1]
+ ],{count:1},{unit:denomination(c)},'Générer les coupons de crédit','Confirmer la création de ces coupons ?');
+ const inventory=panel(root,'Coupons de crédit · '+(c.vouchers||[]).length);
+ for(const v of c.vouchers||[]){
+  const li=line(inventory,v.code+' · '+v.label+' · '+(v.redeemedByAccount?'Utilisé par '+v.redeemedByAccount:v.enabled?'Disponible':'Désactivé'));
+  if(!v.redeemedByAccount)button(li,v.enabled?'Désactiver':'Réactiver',()=>execute('credit.enable',{code:v.code,enabled:!v.enabled}));
+ }
+ const log=panel(root,'Mouvements de crédit · '+(c.entries||[]).length);
+ for(const entry of c.entries||[])line(log,new Date(entry.atMillis).toLocaleString('fr-FR')+' · N° '+entry.number+' · '+entry.label);
+}
+
+function planEditor(root,media,state,plan){
  const prefix=media?'media.':'',p=plan||{};
- const fields=[['name','Nom'],['priceXpf','Prix (F CFP)','number']];
+ const fields=[['name','Nom'],['price','Prix ('+(state.credit?.code||'XPF')+') · 0 pour un code dédié uniquement']];
  if(!plan)fields.unshift(['id','Identifiant unique']);
  if(media)fields.push(['durationMinutes','Durée (minutes)','number',1]);
  else fields.push(['kind','Type',[['DATA','DATA'],['UNLIMITED','Illimité'],['DATA_EXTENSION','Prolongation DATA']]],
  ['durationDays','Durée (jours)','number',1],['downloadBps','Réception (Mbit/s)','number'],['uploadBps','Envoi (Mbit/s)','number'],['quotaBytes','Quota DATA (Go)','number']);
  editor(panel(root,plan?'Modifier '+p.name:'Créer une offre '+(media?'média':'Internet')),prefix+'offer.upsert',fields,
- {downloadBps:2000000,uploadBps:1000000,quotaBytes:12000000000,...p},plan?{id:p.id}:{},'Enregistrer','Créer ou remplacer cette offre ?');
+ {downloadBps:2000000,uploadBps:1000000,quotaBytes:12000000000,...p,price:p.price??p.priceXpf??'0'},
+ {unit:state.credit?denomination(state.credit):'XPF:2',...(plan?{id:p.id}:{})},'Enregistrer','Créer ou remplacer cette offre ?');
  if(plan)button(root,'Supprimer',()=>{if(confirm('Supprimer '+p.name+' ?'))execute(prefix+'offer.delete',{id:p.id});});
 }
 async function browse(root,id,parentUri=''){
@@ -218,6 +274,7 @@ async function upload(folderId,file){
 }
 function controls(state,traffic){
  const root=byId('controls');root.replaceChildren();
+ creditTools(root,state.credit);
  const sessions=panel(root,'Sessions et caméras');
  for(const s of traffic.portalAuthorizations||[]){
   const li=line(sessions,s.accountNumber+' · '+s.ip+' · '+s.presence+' · DATA '+s.sessionDataUsedBytes+' octets');
@@ -254,27 +311,29 @@ function controls(state,traffic){
  const pre=document.createElement('pre');pre.textContent=JSON.stringify({...state,portal:undefined,traffic},null,2);info.append(pre);
 }
 function accountTools(li,a,state,traffic){
- const number=a.number,d=panel(li,'Solde et recharges · '+a.dataBalanceBytes+' octets');
+ const number=a.number,d=panel(li,'Solde et recharges · '+a.dataBalanceBytes+' octets'+(a.creditBalance?' · '+a.creditBalance:''));
+ if(a.creditBalance)line(d,'Crédit disponible · '+a.creditBalance);
+ for(const entry of state.credit?.entries||[])if(entry.number===number)line(d,new Date(entry.atMillis).toLocaleString('fr-FR')+' · '+entry.label);
  for(const [key,label] of [['dataValidUntilMillis','DATA'],['unlimitedUntilMillis','Illimité'],['mediaUntilMillis','Média']])
   if(a[key])line(d,label+' jusqu’au '+new Date(a[key]).toLocaleString('fr-FR'));
  for(const s of traffic.portalAuthorizations||[])if(s.accountNumber===number){
   line(d,s.ip+' · '+s.presence+' · ↓ '+s.downloadBps/1e6+' / ↑ '+s.uploadBps/1e6+' Mbit/s · '+s.sessionDataUsedBytes+' octets DATA');
  }
  if(a.cameraMac)button(d,'Retirer la caméra '+a.cameraMac,()=>execute('camera.remove',{number}));
- editor(d,'account.coupon.redeem',[['code','Code Internet ou média']],{},{number},'Utiliser','Appliquer ce code au compte '+number+' ?');
+ editor(d,'account.coupon.redeem',[['code','Code Internet, média ou crédit']],{},{number},'Utiliser','Appliquer ce code au compte '+number+' ?');
  for(const [plans,action,label] of [[state.offers,'account.coupon.issue','Internet'],[state.mediaOffers,'account.coupon.media.issue','Média']])
-  if(plans?.length)editor(d,action,[['offerId',label,plans.map(p=>[p.id,p.name+' · '+p.priceXpf+' F CFP'])]],{},{number},'Recharger','Confirmer la recharge du compte '+number+' ?');
+  if(plans?.length)editor(d,action,[['offerId',label,plans.map(p=>[p.id,p.name+' · '+showPrice(p,state)])]],{},{number},'Recharger','Confirmer la recharge du compte '+number+' ?');
  const history=[...(state.vouchers||[]),...(state.mediaVouchers||[])].filter(v=>v.redeemedByAccount===number).sort((x,y)=>y.redeemedAtMillis-x.redeemedAtMillis);
- for(const v of history)line(d,new Date(v.redeemedAtMillis).toLocaleString('fr-FR')+' · '+v.snapshotName+' · '+v.code+' · '+v.snapshotPriceXpf+' F CFP');
+ for(const v of history)line(d,new Date(v.redeemedAtMillis).toLocaleString('fr-FR')+' · '+v.snapshotName+' · '+v.code+' · '+(v.snapshotTariff||v.snapshotPriceXpf+' F CFP'));
 }
 function renderVouchers(state,media){
  const offers=byId(media?'mediaOffers':'offers'),vouchers=byId(media?'mediaVouchers':'vouchers');
  const prefix=media?'media.':'';
- offers.replaceChildren();vouchers.replaceChildren();planEditor(offers,media);
+ offers.replaceChildren();vouchers.replaceChildren();planEditor(offers,media,state);
  const plans=media?state.mediaOffers:state.offers,inventory=media?state.mediaVouchers:state.vouchers;
  if(Array.isArray(plans))for(const plan of plans){if(!plan||!plan.id)continue;
-  const li=line(offers,String(plan.name||plan.id)+' · '+String(plan.priceXpf??'—')+' F CFP');
-  planEditor(li,media,plan);
+  const li=line(offers,String(plan.name||plan.id)+' · '+showPrice(plan,state));
+  planEditor(li,media,state,plan);
   button(li,'Générer des vouchers',()=>{const raw=window.prompt('Nombre de vouchers (1 à 100)','1');if(raw===null)return;const count=Number(raw);if(!Number.isInteger(count)||count<1||count>100){report('Nombre invalide.');return;}execute(prefix+'voucher.generate',{offerId:String(plan.id),count});});
  }
  if(Array.isArray(inventory))for(const v of inventory){if(!v||!v.code)continue;
