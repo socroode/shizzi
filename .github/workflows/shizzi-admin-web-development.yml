@@ -20,6 +20,9 @@ jobs:
           node-version: '22'
       - name: Verify browser proof and script
         run: node scripts/test-admin-web-proof.cjs
+      - name: Check customer checkout and signed-out view
+        working-directory: datapath
+        run: go test -run '^TestCredit' -v ./...
       - name: Go regression tests
         working-directory: datapath
         run: go test ./...

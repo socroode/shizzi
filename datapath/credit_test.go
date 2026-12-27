@@ -60,13 +60,32 @@ func TestCreditPortalAndPurchase(t *testing.T) {
 	m.setPortalConfig(true, string(raw))
 	ip := "192.168.7.66"
 	_, public := creditHTTP(t, m, ip, "/", "")
-	if strings.Contains(public, "shizzi-credit") || strings.Contains(public, `action="/purchase"`) || strings.Contains(public, "NEVERDISPLAY") {
-		t.Fatal("private fields on signed-out page")
+	// The shared refresh script looks up the balance element even on the
+	// login page. Test actual markup and private values rather than selectors.
+	for _, private := range []string{`id="shizzi-credit"`, `action="/purchase"`, "NEVERDISPLAY", "12,50 €", "rev42", `name="quote"`} {
+		if strings.Contains(public, private) {
+			t.Fatal("signed-out page contains", private)
+		}
+	}
+	if !strings.Contains(public, `id="shizzi-login"`) || !strings.Contains(public, "Plan &lt;test&gt;") {
+		t.Fatal("missing public login or catalog")
 	}
 	if ok, msg := m.submitPortalAccountLogin(ip, "1001", "1234"); !ok {
 		t.Fatal(msg)
 	}
 	session := m.portalAuthorized[ip].ID
+	_, status := creditHTTP(t, m, ip, "/status.json", "")
+	if !strings.Contains(status, "12,50 €") || strings.Contains(status, "NEVERDISPLAY") {
+		t.Fatal("invalid wallet status")
+	}
+	// Existing .10 templates don't have a catalog slot. They must still get
+	// the same actionable list once, without any edits to the stored HTML.
+	m.portalHTML = `<main class="shizzi-zone">{{CONTENT}}</main>`
+	_, legacy := creditHTTP(t, m, ip, "/", "")
+	if strings.Count(legacy, `action="/purchase"`) != 1 || strings.Count(legacy, `action="/recharge"`) != 1 {
+		t.Fatal("missing legacy portal integration")
+	}
+	m.portalHTML = cfg.HTML
 	_, page := creditHTTP(t, m, ip, "/", "")
 	for _, want := range []string{"Crédit disponible", "12,50 €", "7,25 €", "5,25 €", "2,50 €", "使用余额购买", "Plan &lt;test&gt;", `name="csrf" value="` + session, "Pass Media · 30 j"} {
 		if !strings.Contains(page, want) {
