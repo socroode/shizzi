@@ -149,7 +149,8 @@ class MediaHttpServer(
 
             val uri = target.substringBefore('?')
             val query = parseQuery(target.substringAfter('?', ""))
-            val accountNumber = normalizeMediaAccount(headers["x-shizzi-media-account"])
+            val accountNumber = if (headers["x-shizzi-media-guest"] == "1") null
+                else normalizeMediaAccount(headers["x-shizzi-media-account"])
             when (uri) {
                 "/", "/index.html" -> serveHome(output, accountNumber, method == "HEAD")
                 "/library" -> serveLibrary(
@@ -183,7 +184,7 @@ class MediaHttpServer(
 
     private fun serveHome(
         output: BufferedOutputStream,
-        accountNumber: String,
+        accountNumber: String?,
         headOnly: Boolean,
     ) {
         val folders = MediaFolderStore.visibleFromSnapshot(folderSnapshot, accountNumber)
@@ -259,7 +260,7 @@ class MediaHttpServer(
         rawKind: String?,
         seriesKey: String?,
         seasonKey: String?,
-        accountNumber: String,
+        accountNumber: String?,
         headOnly: Boolean,
     ) {
         val visibleFolders = MediaFolderStore.visibleFromSnapshot(folderSnapshot, accountNumber)
@@ -471,7 +472,7 @@ class MediaHttpServer(
     private fun servePlayer(
         output: BufferedOutputStream,
         id: String?,
-        accountNumber: String,
+        accountNumber: String?,
         headOnly: Boolean,
     ) {
         val entry = MediaIndex.find(context, id)
@@ -500,7 +501,7 @@ class MediaHttpServer(
     private fun serveThumbnail(
         output: BufferedOutputStream,
         id: String?,
-        accountNumber: String,
+        accountNumber: String?,
         headOnly: Boolean,
     ) {
         val entry = MediaIndex.find(context, id)
@@ -516,7 +517,7 @@ class MediaHttpServer(
                 contentType = "image/jpeg",
                 bytes = thumbnail.readBytes(),
                 headOnly = headOnly,
-                cacheControl = "private, max-age=86400",
+                cacheControl = "private, no-store",
             )
             return
         }
@@ -715,7 +716,7 @@ class MediaHttpServer(
         output: BufferedOutputStream,
         id: String?,
         rangeHeader: String?,
-        accountNumber: String,
+        accountNumber: String?,
         headOnly: Boolean,
     ) {
         val entry = MediaIndex.find(context, id)
@@ -747,7 +748,7 @@ class MediaHttpServer(
             append("Accept-Ranges: bytes\r\n")
             append("Content-Length: ").append(contentLength).append("\r\n")
             if (range != null) append("Content-Range: bytes $start-$end/$size\r\n")
-            append("Cache-Control: private, max-age=3600\r\n")
+            append("Cache-Control: private, no-store\r\n")
             append("Connection: close\r\n\r\n")
         }
         output.write(header.toByteArray())
@@ -785,8 +786,8 @@ class MediaHttpServer(
         }
     }
 
-    private fun entryAllowed(entry: MediaEntry, accountNumber: String): Boolean {
-        if (entry.folderId.isBlank()) return true
+    private fun entryAllowed(entry: MediaEntry, accountNumber: String?): Boolean {
+        if (entry.folderId.isBlank()) return accountNumber != null
         return MediaFolderStore.canAccessSnapshot(folderSnapshot, entry.folderId, accountNumber)
     }
 

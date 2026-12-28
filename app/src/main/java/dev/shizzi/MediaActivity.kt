@@ -72,6 +72,7 @@ private fun MediaScreen(onBack: () -> Unit) {
     var revision by remember { mutableIntStateOf(0) }
     var pendingFolderId by remember { mutableStateOf<String?>(null) }
     var enabled by remember(revision) { mutableStateOf(MediaPrefs.isEnabled(context)) }
+    var freeAccess by remember(revision) { mutableStateOf(MediaPrefs.freeAccess(context)) }
     val folders = remember(revision) { MediaFolderStore.load(context) }
     var scanning by remember { mutableStateOf(false) }
     var scanMessage by remember { mutableStateOf<String?>(null) }
@@ -172,7 +173,7 @@ private fun MediaScreen(onBack: () -> Unit) {
                 Column(Modifier.weight(1f)) {
                     Text("Serveur Media", fontWeight = FontWeight.SemiBold)
                     Text(
-                        if (enabled) "Actif derrière le portail compte Shizzi" else "Arrêté",
+                        if (enabled) "Actif sur le Wi-Fi Shizzi" else "Arrêté",
                         style = MaterialTheme.typography.bodySmall,
                     )
                 }
@@ -187,6 +188,33 @@ private fun MediaScreen(onBack: () -> Unit) {
                 )
             }
 
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("Accès gratuit sans compte", fontWeight = FontWeight.SemiBold)
+                    Text(
+                        "Seuls les dossiers marqués Public sont accessibles sans pass sur le Wi-Fi. Internet reste soumis au forfait.",
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
+                Switch(
+                    checked = freeAccess,
+                    onCheckedChange = { checked ->
+                        MediaPrefs.setFreeAccess(context, checked)
+                        freeAccess = checked
+                    },
+                )
+            }
+            if (freeAccess) {
+                val count = folders.count { it.visibleTo(null) }
+                Text(
+                    when {
+                        !enabled -> "Active aussi le serveur Media pour ouvrir l’accès."
+                        count == 0 -> "Aucun dossier public. Choisis Modifier l’accès puis Public sur un dossier actif."
+                        else -> "Dossiers publics actifs · $count"
+                    },
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+            }
             HorizontalDivider()
 
             Text(
@@ -194,7 +222,7 @@ private fun MediaScreen(onBack: () -> Unit) {
                 fontWeight = FontWeight.SemiBold,
             )
             Text(
-                "Chaque dossier peut être visible par tous les comptes ou seulement par les comptes que tu coches.",
+                "Choisis les dossiers publics ou réserve-les aux comptes avec un pass Media.",
                 style = MaterialTheme.typography.bodySmall,
             )
 
@@ -207,10 +235,10 @@ private fun MediaScreen(onBack: () -> Unit) {
                         revision++
                         startScan(null)
                     },
-                    onAccessChange = { allowedAccounts ->
+                    onAccessChange = { allowedAccounts, publicAccess ->
                         MediaFolderStore.upsert(
                             context,
-                            folder.copy(allowedAccounts = allowedAccounts),
+                            folder.copy(allowedAccounts = allowedAccounts, publicAccess = publicAccess),
                         )
                         revision++
                         if (enabled) MediaServerService.restart(context)
@@ -269,7 +297,7 @@ private fun MediaScreen(onBack: () -> Unit) {
             } else if (urls.isEmpty()) {
                 Text("Aucune adresse locale détectée. Active d’abord le hotspot Shizzi.")
             } else {
-                urls.forEach { Text("$it — compte Shizzi requis", style = MaterialTheme.typography.bodyMedium) }
+                urls.forEach { Text(if (freeAccess) "$it · Accès public" else "$it · Compte et pass requis", style = MaterialTheme.typography.bodyMedium) }
                 Button(
                     onClick = {
                         val intent = Intent(
@@ -307,7 +335,7 @@ private fun CustomFolderRow(
     folder: MediaFolderConfig,
     accountOptions: List<MediaAccountOption>,
     onSave: (MediaFolderConfig) -> Unit,
-    onAccessChange: (Set<String>) -> Unit,
+    onAccessChange: (Set<String>, Boolean) -> Unit,
     onChoose: () -> Unit,
     onClear: () -> Unit,
     onDelete: () -> Unit,
@@ -327,7 +355,8 @@ private fun CustomFolderRow(
         )
 
         val accessLabel = when {
-            folder.allowedAccounts.isEmpty() -> "Tous les comptes"
+            folder.publicAccess && folder.allowedAccounts.isEmpty() -> "Public si la gratuité est active"
+            folder.allowedAccounts.isEmpty() -> "Tous les comptes avec pass"
             folder.allowedAccounts.size == 1 -> "1 compte"
             else -> "${folder.allowedAccounts.size} comptes"
         }
@@ -347,7 +376,7 @@ private fun CustomFolderRow(
 
         if (accountOptions.isEmpty()) {
             Text(
-                "Aucun compte n’est encore créé dans Accounts. Le dossier reste accessible à tous les comptes.",
+                "Tu peux partager un dossier public sans créer de compte.",
                 style = MaterialTheme.typography.bodySmall,
             )
         }
@@ -409,9 +438,10 @@ private fun CustomFolderRow(
             folderName = folder.name,
             accounts = accountOptions,
             initiallyAllowed = folder.allowedAccounts,
+            initiallyPublic = folder.publicAccess,
             onDismiss = { showAccessDialog = false },
-            onApply = { allowed ->
-                onAccessChange(allowed)
+            onApply = { allowed, publicAccess ->
+                onAccessChange(allowed, publicAccess)
                 showAccessDialog = false
             },
         )
@@ -423,9 +453,11 @@ private fun MediaAccessDialog(
     folderName: String,
     accounts: List<MediaAccountOption>,
     initiallyAllowed: Set<String>,
+    initiallyPublic: Boolean,
     onDismiss: () -> Unit,
-    onApply: (Set<String>) -> Unit,
+    onApply: (Set<String>, Boolean) -> Unit,
 ) {
+    var publicAccess by remember(folderName, initiallyPublic) { mutableStateOf(initiallyPublic) }
     var allAccounts by remember(folderName, initiallyAllowed) {
         mutableStateOf(initiallyAllowed.isEmpty())
     }
@@ -449,13 +481,28 @@ private fun MediaAccessDialog(
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Checkbox(
+                        checked = publicAccess,
+                        onCheckedChange = { checked ->
+                            publicAccess = checked
+                            if (checked) allAccounts = true
+                        },
+                    )
+                    Column {
+                        Text("Public", fontWeight = FontWeight.SemiBold)
+                        Text("Sans compte quand la gratuité est active. Sinon, tous les comptes avec pass.",
+                            style = MaterialTheme.typography.bodySmall)
+                    }
+                }
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Checkbox(
-                        checked = allAccounts,
+                        checked = allAccounts && !publicAccess,
                         onCheckedChange = { checked ->
+                            publicAccess = false
                             allAccounts = checked
                             if (checked) selected = emptySet()
                         },
@@ -514,7 +561,7 @@ private fun MediaAccessDialog(
             TextButton(
                 enabled = allAccounts || selected.isNotEmpty(),
                 onClick = {
-                    onApply(if (allAccounts) emptySet() else selected)
+                    onApply(if (allAccounts) emptySet() else selected, publicAccess)
                 },
             ) {
                 Text("Appliquer")
@@ -571,12 +618,13 @@ private fun MediaDiagnosticsPanel(
 }
 
 private fun mediaDiagnosticInterpretation(event: LiveMediaDiagnostic): String = when (event.result) {
+    "guest_proxied" -> "Accès gratuit · requête transmise au serveur Media."
     "proxied" ->
         "✓ Shizzi reconnaît le compte et transmet bien Media au serveur local."
     "account_required" ->
         "Compte non reconnu pour cet appareil : le blocage se produit avant le serveur Media."
     "backend_unavailable" ->
-        "Le compte est reconnu, mais le serveur Media local ne répond pas sur ${event.backend.ifBlank { "127.0.0.1:8088" }}."
+        "Le serveur Media local ne répond pas sur ${event.backend.ifBlank { "127.0.0.1:8088" }}."
     "proxy_copy_error" ->
         "Le serveur Media a été joint, mais le transfert vers l'appareil client s'est interrompu."
     else ->

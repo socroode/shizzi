@@ -62,6 +62,7 @@ func (m *TrafficManager) checkIdentityLocked(ip string) {
 // Capture the admitting session before dialing. A later login on the same IP
 // cannot adopt a connection already opened by the previous account.
 type flowScope struct {
+	guestMedia    bool
 	authorization *PortalAuthorization
 	admin         *adminSession
 	open          bool
@@ -100,6 +101,9 @@ func (m *TrafficManager) captureFlowScopeLocked(ip string, media bool, account s
 	now := time.Now().UnixMilli()
 	auth := m.portalAuthorized[ip]
 	if media {
+		if account == "" && m.freeMedia {
+			return &flowScope{guestMedia: true, flowDone: make(chan struct{})}, true
+		}
 		if auth == nil || auth.AccountNumber != account || !m.portalAccounts[account].hasMedia(now) {
 			return nil, false
 		}
@@ -140,6 +144,9 @@ func (scope *flowScope) validLocked(m *TrafficManager, ip string, media bool) bo
 	default:
 	}
 	m.checkIdentityLocked(ip)
+	if scope.guestMedia {
+		return media && m.freeMedia && ip != ""
+	}
 	if scope.open {
 		return !m.portalRequired && m.allowedLocked(ip, time.Now().UnixMilli())
 	}
@@ -160,6 +167,9 @@ func (scope *flowScope) validLocked(m *TrafficManager, ip string, media bool) bo
 }
 
 func (m *TrafficManager) dialFlow(dialer *net.Dialer, scope *flowScope, protocol, target string) (net.Conn, error) {
+	if scope != nil && scope.guestMedia && (protocol != "tcp" || target != mediaBridgeAddress) {
+		return nil, net.ErrClosed
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	complete := make(chan struct{})

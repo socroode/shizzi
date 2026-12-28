@@ -15,11 +15,14 @@ data class MediaFolderConfig(
     val enabled: Boolean = true,
     val allowedAccounts: Set<String> = emptySet(),
     val writable: Boolean = false,
+    val publicAccess: Boolean = false,
 ) {
     fun uri(): Uri? = treeUri?.takeIf { it.isNotBlank() }?.let(Uri::parse)
 
     fun visibleTo(accountNumber: String?): Boolean {
         if (!enabled) return false
+        // Only requests admitted as guests by the portal have a null identity.
+        if (accountNumber == null) return publicAccess && allowedAccounts.isEmpty() && !treeUri.isNullOrBlank()
         if (allowedAccounts.isEmpty()) return true
         val normalized = normalizeMediaAccount(accountNumber)
         return normalized.isNotEmpty() && normalized in allowedAccounts
@@ -157,7 +160,8 @@ object MediaFolderStore {
             .map(::normalizeMediaAccount)
             .filter { it.isNotBlank() }
             .toSortedSet()
-        return folder.copy(id = id, name = name, allowedAccounts = accounts)
+        return folder.copy(id = id, name = name, allowedAccounts = accounts,
+            publicAccess = folder.publicAccess && accounts.isEmpty())
     }
 
     internal fun encodeSnapshot(folders: List<MediaFolderConfig>): String =
@@ -175,6 +179,7 @@ object MediaFolderStore {
                     put("kind", folder.kind.key)
                     put("treeUri", folder.treeUri ?: JSONObject.NULL)
                     put("enabled", folder.enabled)
+                    put("publicAccess", folder.publicAccess)
                     put("allowedAccounts", JSONArray(folder.allowedAccounts.toList()))
                 })
             }
@@ -202,6 +207,7 @@ object MediaFolderStore {
                             kind = kind,
                             treeUri = if (item.isNull("treeUri")) null else item.optString("treeUri"),
                             enabled = item.optBoolean("enabled", true),
+                            publicAccess = item.optBoolean("publicAccess", false),
                             allowedAccounts = accounts,
                         ),
                     ),

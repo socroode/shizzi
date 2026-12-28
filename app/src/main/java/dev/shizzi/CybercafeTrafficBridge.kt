@@ -362,12 +362,14 @@ fun CybercafeState.toPortalConfigJson(
     routerBattery: RouterBatteryState = RouterBatteryState(),
     upstreamAvailable: Boolean = true,
     tlsIdentity: JSONObject? = null,
+    freeMedia: Boolean = false,
 ): String =
     JSONObject().apply {
         put("cameras", JSONArray().apply { cameras.values.forEach { camera ->
             put(JSONObject().put("accountNumber", camera.accountNumber).put("mac", camera.mac).put("enrollmentId", camera.enrollmentId))
         } })
         put("upstreamAvailable", upstreamAvailable)
+        put("freeMedia", mediaEnabled && freeMedia)
         put("requireSecureAdmin", true)
         if (tlsIdentity != null) put("tls", tlsIdentity)
         put("clientApp", JSONObject().apply {
@@ -611,6 +613,7 @@ suspend fun TetherClient.applyCybercafePolicies(
     routerBattery: RouterBatteryState = RouterBatteryState(),
     upstreamAvailable: Boolean = true,
     tlsIdentity: JSONObject? = null,
+    freeMedia: Boolean = false,
 ) {
     val portalRequired = true
 
@@ -634,6 +637,7 @@ suspend fun TetherClient.applyCybercafePolicies(
             routerBattery,
             upstreamAvailable,
             tlsIdentity,
+            freeMedia,
         ),
     )
     if (!portalRequired) setRequireClientAttribution(false)

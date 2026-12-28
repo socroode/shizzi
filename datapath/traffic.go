@@ -161,6 +161,7 @@ type TrafficManager struct {
 	portalTitle          string
 	portalMessage        string
 	portalHTML           string
+	freeMedia            bool
 	portalClientApp      portalClientApp
 	portalAccounts       map[string]PortalAccount
 	portalAuthorized     map[string]*PortalAuthorization

@@ -174,6 +174,7 @@ class SessionService : Service() {
             val ledger = store.newUsageLedger().also { usageLedger = it }
             val rates = SessionRateMeter()
             var pushedRevision = Long.MIN_VALUE
+            var pushedFreeMedia = false
             var pushedEpoch = Long.MIN_VALUE
             var lastPushMillis = 0L
             var pendingResults = emptyList<PortalClaimResult>()
@@ -262,7 +263,8 @@ class SessionService : Service() {
                 }
 
                 val revision = store.policyRevision.value
-                val due = revision != pushedRevision ||
+                val freeMedia = MediaPrefs.isEnabled(this@SessionService) && MediaPrefs.freeAccess(this@SessionService)
+                val due = revision != pushedRevision || freeMedia != pushedFreeMedia ||
                     ledger.epoch != pushedEpoch ||
                     pendingResults.isNotEmpty() ||
                     pendingAdminResults.isNotEmpty() ||
@@ -293,8 +295,10 @@ class SessionService : Service() {
                             latestBattery,
                             upstreamAvailable(),
                             (application as App).portalTlsStore.identity(),
+                            freeMedia,
                         )
                         pushedRevision = revision
+                        pushedFreeMedia = freeMedia
                         pushedEpoch = ledger.epoch
                         pushedBattery = latestBattery
                         pushedInternet = upstreamAvailable()
