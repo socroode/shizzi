@@ -50,6 +50,14 @@ object MediaPrefs {
     private const val PREFS = "shizzi_media"
     private const val KEY_ENABLED = "enabled"
 
+    fun freeAccess(context: Context): Boolean =
+        context.getSharedPreferences("media_access", Context.MODE_PRIVATE).getBoolean("free", false)
+
+    fun setFreeAccess(context: Context, enabled: Boolean) {
+        context.getSharedPreferences("media_access", Context.MODE_PRIVATE)
+            .edit().putBoolean("free", enabled).apply()
+    }
+
     private fun key(kind: MediaKind) = "tree_${kind.key}"
 
     fun isEnabled(context: Context): Boolean =

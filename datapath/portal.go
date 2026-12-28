@@ -159,6 +159,7 @@ type MediaDiagnostic struct {
 
 type portalConfig struct {
 	CreditCatalog      creditCatalog     `json:"creditCatalog"`
+	FreeMedia          bool              `json:"freeMedia"`
 	Cameras            []CameraProfile   `json:"cameras"`
 	TLS                portalTLSIdentity `json:"tls"`
 	RequireSecureAdmin bool              `json:"requireSecureAdmin"`
@@ -287,6 +288,7 @@ func (m *TrafficManager) setPortalConfig(required bool, raw string) {
 	}
 	m.portalHTML = config.HTML
 	m.creditCatalog = config.CreditCatalog
+	m.freeMedia = config.FreeMedia
 	m.portalClientApp = config.ClientApp
 	credentialsChanged := m.adminConfig.Username != config.Admin.Username ||
 		m.adminConfig.PasswordHash != config.Admin.PasswordHash ||
@@ -1164,6 +1166,16 @@ func (m *TrafficManager) servePortal(conn net.Conn, clientIP string) {
 	if isMediaRequest && localAuthenticated {
 		mediaPassActive = m.mediaPassActive(clientIP)
 	}
+	if isMediaRequest && !mediaPassActive {
+		m.mu.Lock()
+		free := m.freeMedia
+		m.mu.Unlock()
+		if free {
+			// Never forward an account identity without a valid Media pass.
+			m.serveMediaProxy(conn, request, clientIP, "")
+			return
+		}
+	}
 	switch {
 	case isChatRequest && !localAuthenticated:
 		m.writeChatLoginRequired(conn, request.Method)
@@ -1553,13 +1565,13 @@ func (m *TrafficManager) serveMediaProxy(
 	deadline := time.Now().Add(6 * time.Hour)
 	_ = conn.SetDeadline(deadline)
 
-	target := mediaProxyTarget(request.URL.Path, request.URL.RawQuery)
+	target := mediaProxyTarget(request.URL.EscapedPath(), request.URL.RawQuery)
 	local, err := m.dialFlow(&net.Dialer{Timeout: 3 * time.Second}, scope, "tcp", mediaBridgeAddress)
 	if err != nil {
 		m.noteMediaDiagnostic(MediaDiagnostic{
 			ClientIP:             clientIP,
 			Path:                 request.URL.Path,
-			AccountAuthenticated: true,
+			AccountAuthenticated: !scope.guestMedia,
 			AccountNumber:        accountNumber,
 			ProxyTarget:          target,
 			Backend:              mediaBridgeAddress,
@@ -1605,7 +1617,11 @@ func (m *TrafficManager) serveMediaProxy(
 			}
 		}
 	}
-	if _, err := fmt.Fprintf(local, "X-Shizzi-Media-Account: %s\r\n", accountNumber); err != nil {
+	if scope.guestMedia {
+		if _, err := io.WriteString(local, "X-Shizzi-Media-Guest: 1\r\n"); err != nil {
+			return
+		}
+	} else if _, err := fmt.Fprintf(local, "X-Shizzi-Media-Account: %s\r\n", accountNumber); err != nil {
 		return
 	}
 	if _, err := io.WriteString(local, "Connection: close\r\n\r\n"); err != nil {
@@ -1619,13 +1635,16 @@ func (m *TrafficManager) serveMediaProxy(
 	event := MediaDiagnostic{
 		ClientIP:             clientIP,
 		Path:                 request.URL.Path,
-		AccountAuthenticated: true,
+		AccountAuthenticated: !scope.guestMedia,
 		AccountNumber:        accountNumber,
 		ProxyTarget:          target,
 		Backend:              mediaBridgeAddress,
 		BackendConnected:     true,
 		BytesCopied:          copied,
 		Result:               "proxied",
+	}
+	if scope.guestMedia {
+		event.Result = "guest_proxied"
 	}
 	if copyErr != nil {
 		event.Result = "proxy_copy_error"
@@ -1939,6 +1958,7 @@ func (m *TrafficManager) writePortalHTML(
 	subtitle := m.portalMessage
 	custom := m.portalHTML
 	catalog := m.creditCatalog
+	freeMedia := m.freeMedia
 	clientApp := m.portalClientApp
 	m.mu.Unlock()
 
@@ -2042,6 +2062,10 @@ func (m *TrafficManager) writePortalHTML(
 	if status.Authenticated {
 		mediaAccess := `<div class="alert error">Pass Media inactif. Rechargez avec un voucher Media.</div>`
 		mediaButton := `<a class="media-button" href="/">Recharger le pass Media</a>`
+		if freeMedia && !status.MediaActive {
+			mediaAccess = `<div class="alert ok">Dossiers publics gratuits · pass requis pour les autres dossiers</div>`
+			mediaButton = `<a class="media-button" href="/media/">Shizzi Media · Accès gratuit</a>`
+		}
 		if status.MediaActive {
 			mediaAccess = fmt.Sprintf(
 				`<div class="alert ok">Pass Media actif jusqu'au %s.</div>`,
@@ -2060,6 +2084,12 @@ func (m *TrafficManager) writePortalHTML(
 <div class="media-note">Trafic local · ne consomme pas le quota Internet</div></section>`
 	}
 
+	if freeMedia && !status.Authenticated {
+		content = `<section class="media-link"><div class="eyebrow">WI-FI LOCAL</div>
+<strong>Shizzi Media · Accès gratuit</strong>
+<p>Regarde les vidéos publiques sans compte ni pass, sans utiliser ton forfait Internet.</p>
+<a class="media-button" href="/media/">Ouvrir Shizzi Media</a></section>` + content
+	}
 	content += `<section class="speedtest-link"><div class="eyebrow">RÉSEAU LOCAL</div>
 <strong>Test de débit Shizzi</strong>
 <p>Mesurez la vitesse réelle du routeur Shizzi vers cet appareil, sans utiliser Internet.</p>

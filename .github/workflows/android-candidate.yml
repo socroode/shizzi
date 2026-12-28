@@ -1,13 +1,13 @@
-name: Android signed candidate · crédit 0.4.3.5.10.10.01
+name: Android signed candidate · crédit 0.4.3.5.10.10.01-FREE.01
 on:
   push:
-    branches: [feature/0.4.3.5.10.10.01-credit]
+    branches: [feature/0.4.3.5.10.10.01-credit-free-media]
 permissions:
   contents: read
   actions: read
 jobs:
   test-and-build:
-    if: github.repository == 'socroode/shizzi' && github.ref == 'refs/heads/feature/0.4.3.5.10.10.01-credit'
+    if: github.repository == 'socroode/shizzi' && github.ref == 'refs/heads/feature/0.4.3.5.10.10.01-credit-free-media'
     runs-on: ubuntu-latest
     timeout-minutes: 55
     steps:
@@ -76,7 +76,7 @@ jobs:
           set -euo pipefail
           BUILD_TOOLS=$(ls -d "$ANDROID_SDK_ROOT"/build-tools/* | grep -v -- '-rc' | sort -V | tail -1)
           mkdir -p verified-apks
-          for item in "app:dev.shizzi:0.4.3.5.10.10.01:49" "admin:dev.shizzi.admin:0.3.7-data-extension:22" "conso:dev.shizzi.conso:0.3.0-background-calls:17"; do
+          for item in "app:dev.shizzi:0.4.3.5.10.10.01-FREE.01:51" "admin:dev.shizzi.admin:0.3.7-data-extension:22" "conso:dev.shizzi.conso:0.3.0-background-calls:17"; do
             IFS=: read -r module package expected_name expected_code <<< "$item"
             APK="$module/build/outputs/apk/release/$module-release.apk"
             if [ "$module" != app ]; then APK="pinned-client-apks/Shizzi-$module-$expected_name.apk"; fi
@@ -95,12 +95,12 @@ jobs:
           cmp /tmp/shizzi-embedded-admin.apk pinned-client-apks/Shizzi-admin-0.3.7-data-extension.apk
           cmp /tmp/shizzi-embedded-plus.apk pinned-client-apks/Shizzi-conso-0.3.0-background-calls.apk
           (cd verified-apks && sha256sum *.apk > SHA256SUMS.txt)
-          cp docs/Android-0.4.3.5.10.10.01.md verified-apks/Guide.md
+          cp docs/Media-FREE.md verified-apks/Guide.md
           python3 - <<'PY'
           from pathlib import Path
           import os, xml.etree.ElementTree as ET
           dest = Path('verified-apks')
-          report = ['# Validation automatisée · Shizzi Android 0.4.3.5.10.10.01', '', 'Commit ' + os.environ['GITHUB_SHA'], '',
+          report = ['# Validation automatisée · Shizzi Android 0.4.3.5.10.10.01-FREE.01', '', 'Commit ' + os.environ['GITHUB_SHA'], '',
                     'Compilation ARM64 signée. Tests Go réussis. Les trois APK ont passé apksigner et le contrôle de version. Les deux compagnons sont identiques aux fichiers intégrés.', '',
                     'SHA-256 du certificat permanent · FA:DF:C5:E8:7F:A6:03:51:F7:DC:B7:5D:34:F1:AB:91:11:08:24:33:3C:D1:09:7A:38:B3:C7:03:F7:AF:3D:B7', '',
                     '| Module | Tests | Échecs | Erreurs | Ignorés |','| --- | ---: | ---: | ---: | ---: |']
@@ -117,14 +117,14 @@ jobs:
       - name: Upload verified APKs
         uses: actions/upload-artifact@v5
         with:
-          name: Shizzi-0.4.3.5.10.10.01-credit-signed
+          name: Shizzi-0.4.3.5.10.10.01-FREE.01-credit-signed
           path: verified-apks/
           if-no-files-found: error
       - name: Upload test reports
         if: always()
         uses: actions/upload-artifact@v5
         with:
-          name: Shizzi-0.4.3.5.10.10.01-test-reports
+          name: Shizzi-0.4.3.5.10.10.01-FREE.01-test-reports
           path: |
             app/build/test-results/
             admin/build/test-results/
@@ -144,7 +144,7 @@ jobs:
           java-version: '17'
       - uses: actions/download-artifact@v5
         with:
-          name: Shizzi-0.4.3.5.10.10.01-credit-signed
+          name: Shizzi-0.4.3.5.10.10.01-FREE.01-credit-signed
           path: candidate
       - name: Recheck the downloaded files on a fresh runner without signing keys
         working-directory: candidate
@@ -161,7 +161,7 @@ jobs:
           import hashlib, pathlib, zipfile
           paths = list(pathlib.Path('.').glob('*.apk'))
           assert len(paths) == 3
-          with zipfile.ZipFile('Shizzi-app-0.4.3.5.10.10.01.apk') as app:
+          with zipfile.ZipFile('Shizzi-app-0.4.3.5.10.10.01-FREE.01.apk') as app:
               assert app.testzip() is None
               for prefix, asset in [('admin','Admin'), ('conso','Plus')]:
                   assert app.read(f'assets/shizzi/Shizzi-{asset}.apk') == next(pathlib.Path('.').glob(f'Shizzi-{prefix}-*.apk')).read_bytes()

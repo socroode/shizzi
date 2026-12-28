@@ -1,7 +1,7 @@
-name: Shizzi 0.4.3.5.10.10.01 development checks
+name: Shizzi 0.4.3.5.10.10.01-FREE.01 development checks
 on:
   push:
-    branches: [feature/0.4.3.5.10.10.01-credit]
+    branches: [feature/0.4.3.5.10.10.01-credit-free-media]
   workflow_dispatch:
 permissions:
   contents: read
