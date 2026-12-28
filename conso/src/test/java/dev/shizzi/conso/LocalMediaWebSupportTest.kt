@@ -7,6 +7,20 @@ import org.junit.Test
 class LocalMediaWebSupportTest {
 
     @Test
+    fun onlyThePairedPlayerCanReportScreenState() {
+        val router = "192.0.2.1"
+        assertTrue(LocalMediaWebSupport.isPlayerPage("https://$router:443/media/play?id=7#liste=x", router))
+        listOf(
+            null, "https://$router/media/library", "https://$router/media/playback",
+            "https://$router/media/stream?id=7", "https://$router/media/%70lay",
+            "http://$router/media/play", "https://$router:8443/media/play",
+            "https://other.example/media/play", "https://user@$router/media/play",
+        ).forEach { url ->
+            assertFalse(url, LocalMediaWebSupport.isPlayerPage(url, router))
+        }
+    }
+
+    @Test
     fun onlyHtmlPagesOnThePairedMediaPortalReceiveEnhancements() {
         val router = "192.0.2.1"
         listOf(

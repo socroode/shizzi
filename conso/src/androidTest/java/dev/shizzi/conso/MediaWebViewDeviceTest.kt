@@ -1,11 +1,14 @@
 package dev.shizzi.conso
 
 import android.os.SystemClock
+import android.view.View
 import android.view.ViewGroup
+import android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import androidx.lifecycle.Lifecycle
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -22,6 +25,73 @@ class MediaWebViewDeviceTest {
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
     private val router = "192.0.2.1"
     private val libraryUrl = "https://$router/media/library?folder=dossier"
+
+    @Test
+    fun playerControlsTheActivityScreenThroughFullscreenPauseAndNavigation() {
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            lateinit var view: WebView
+            scenario.onActivity { activity ->
+                // Stand in for Wi-Fi pairing only. Keep the app's own WebView and both clients.
+                MainActivity::class.java.getDeclaredField("requestedBaseUrl").apply {
+                    isAccessible = true
+                    set(activity, "https://$router/media/")
+                }
+                view = MainActivity::class.java.getDeclaredField("webView").apply {
+                    isAccessible = true
+                }.get(activity) as WebView
+                val url = "https://$router/media/play?id=film"
+                view.loadDataWithBaseURL(url, playerPage(), "text/html", "UTF-8", url)
+            }
+            fun expectScreen(expected: Boolean, step: String) {
+                val deadline = SystemClock.elapsedRealtime() + 8_000
+                var actual = !expected
+                while (SystemClock.elapsedRealtime() < deadline) {
+                    scenario.onActivity { actual = (it.window.attributes.flags and FLAG_KEEP_SCREEN_ON) != 0 }
+                    if (actual == expected) return
+                    SystemClock.sleep(80)
+                }
+                assertEquals(step, expected, actual)
+            }
+            awaitTrue(view, "Boolean(document.querySelector('.shizzi-fullscreen-button'))")
+            expectScreen(false, "before play")
+            // Drive deterministic events in Android. Chromium separately plays a WebM file.
+            evaluate(view, """
+                window.video = document.querySelector('video');
+                window.emitVideo = function(type, paused, ended = false) {
+                  Object.defineProperty(video, 'paused', {configurable:true, value:paused});
+                  Object.defineProperty(video, 'ended', {configurable:true, value:ended});
+                  video.dispatchEvent(new Event(type));
+                };
+                emitVideo('play', false);
+            """.trimIndent())
+            expectScreen(true, "inline play")
+            evaluate(view, "emitVideo('waiting', false)")
+            expectScreen(true, "buffering")
+            scenario.moveToState(Lifecycle.State.STARTED)
+            expectScreen(false, "activity paused")
+            scenario.moveToState(Lifecycle.State.RESUMED)
+            expectScreen(true, "activity resumed")
+            scenario.onActivity { activity ->
+                view.webChromeClient!!.onShowCustomView(View(activity)) { }
+            }
+            expectScreen(true, "fullscreen")
+            evaluate(view, "emitVideo('pause', true)")
+            expectScreen(false, "fullscreen pause")
+            evaluate(view, "emitVideo('playing', false)")
+            expectScreen(true, "fullscreen replay")
+            scenario.onActivity { view.webChromeClient!!.onHideCustomView() }
+            expectScreen(true, "return to inline playback")
+            evaluate(view, "emitVideo('ended', true, true)")
+            expectScreen(false, "end")
+            evaluate(view, "emitVideo('play', false)")
+            expectScreen(true, "replay")
+            scenario.onActivity {
+                view.loadDataWithBaseURL(libraryUrl, folderPage(), "text/html", "UTF-8", libraryUrl)
+            }
+            awaitTrue(view, "location.pathname === '/media/library'")
+            expectScreen(false, "return to catalog")
+        }
+    }
 
     @Test
     fun packagedMediaScriptSortsTheFolderAndWaitsForTheNextEpisodeChoice() {

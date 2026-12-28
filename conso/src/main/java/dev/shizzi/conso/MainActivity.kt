@@ -62,6 +62,7 @@ class MainActivity : Activity() {
     private var mediaBaseUrl: String? = null
     private var requestedBaseUrl: String? = null
     @Volatile private var routerPin = ""
+    private val mediaScreen by lazy { MediaPlaybackScreen(window, PORTAL_HOST) }
     private val mediaPageScript by lazy {
         assets.open(LocalMediaWebSupport.MEDIA_SCRIPT_ASSET).bufferedReader().use { it.readText() }
     }
@@ -292,6 +293,7 @@ class MainActivity : Activity() {
                     url: String?,
                     favicon: android.graphics.Bitmap?,
                 ) {
+                    mediaScreen.reset()
                     if (!belongsToRequestedTarget(url)) return
                     this@MainActivity.webView.setNetworkAvailable(true)
                     this@MainActivity.webView.visibility = View.INVISIBLE
@@ -650,6 +652,7 @@ class MainActivity : Activity() {
     }
 
     private fun openSecureChat() {
+        mediaScreen.reset()
         requestedBaseUrl = SecureChatWebSupport.SECURE_BASE_URL
         requestedLabel = "Messagerie Shizzi"
         secureChatActive = true
@@ -894,6 +897,7 @@ class MainActivity : Activity() {
     }
 
     private fun openPortalPage(url: String, label: String) {
+        mediaScreen.reset()
         deactivateSecureChat(force = true)
         requestedBaseUrl = url.substringBeforeLast('/', url) + "/"
         requestedLabel = label
@@ -929,10 +933,11 @@ class MainActivity : Activity() {
         val script = LocalMediaWebSupport.scriptForPage(view.url ?: url, PORTAL_HOST, routerPin) {
             mediaPageScript
         }
-        if (script != null) view.evaluateJavascript(script, null)
+        if (script != null) mediaScreen.install(view, script)
     }
 
     private fun showNavigationFailure(title: String, detail: String) {
+        mediaScreen.reset()
         progress.visibility = View.GONE
         webView.visibility = View.INVISIBLE
         status.visibility = View.VISIBLE
@@ -993,6 +998,7 @@ class MainActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        mediaScreen.setResumed(true)
         if (CallReceptionService.isEnabled(this) && CallReceptionService.notificationsAllowed(this) && !CallReceptionService.running) {
             runCatching { CallReceptionService.start(this) }
         }
@@ -1004,12 +1010,18 @@ class MainActivity : Activity() {
         }
     }
 
+    override fun onPause() {
+        mediaScreen.setResumed(false)
+        super.onPause()
+    }
+
     @Deprecated("Deprecated in Java")
     override fun onBackPressed() {
         when {
             fullscreenView != null -> exitVideoFullscreen()
             webView.visibility == View.VISIBLE && webView.canGoBack() -> webView.goBack()
             webView.visibility == View.VISIBLE -> {
+                mediaScreen.reset()
                 webView.visibility = View.GONE
                 progress.visibility = View.GONE
                 status.visibility = View.GONE
@@ -1027,6 +1039,7 @@ class MainActivity : Activity() {
     }
 
     override fun onDestroy() {
+        mediaScreen.reset()
         pendingWebPermissionRequest?.deny()
         pendingWebPermissionRequest = null
         pendingWebPermissionResources = emptyArray()

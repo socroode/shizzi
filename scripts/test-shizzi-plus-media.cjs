@@ -109,6 +109,17 @@ const progressKey = (account, id) => 'shizzi-plus-progress:' + JSON.stringify([p
     const video = page.locator('video');
     const next = page.getByRole('link', { name: /Lire l’épisode suivant/ });
     const back = page.getByRole('link', { name: 'Retour à la liste des épisodes' });
+    async function connectScreen() {
+      await page.evaluate(() => {
+        const { port1, port2 } = new MessageChannel();
+        window.screenEvents = [];
+        port1.onmessage = event => window.screenEvents.push(event.data);
+        window.postMessage('shizzi-video-screen', location.origin, [port2]);
+      });
+    }
+    async function expectScreen(value) {
+      await page.waitForFunction(expected => window.screenEvents.at(-1) === expected, value);
+    }
     async function endEpisode() {
       await page.waitForFunction(() => Number.isFinite(document.querySelector('video').duration));
       await video.evaluate(el => {
@@ -124,9 +135,18 @@ const progressKey = (account, id) => 'shizzi-plus-progress:' + JSON.stringify([p
     assert.deepEqual(await page.locator('.poster-grid a').allTextContents(),
       ['Épisode 1', 'Épisode 2', 'Épisode 10', 'Épisode 99', 'Épisode 101']);
     await page.getByRole('link', { name: 'Épisode 2', exact: true }).click();
+    await video.evaluate(el => el.play());
+    await connectScreen();
+    await expectScreen('playing');
     await page.getByRole('button', { name: 'Plein écran' }).click();
     await page.waitForFunction(() => Boolean(document.fullscreenElement));
+    await expectScreen('playing');
+    await video.evaluate(el => el.pause());
+    await expectScreen('idle');
+    await video.evaluate(el => el.play());
+    await expectScreen('playing');
     await endEpisode();
+    await expectScreen('idle');
     await page.waitForFunction(() => !document.fullscreenElement);
     await next.waitFor();
     assert.match(await next.textContent(), /Épisode 10$/);
@@ -183,6 +203,25 @@ const progressKey = (account, id) => 'shizzi-plus-progress:' + JSON.stringify([p
     await page.goto(site + '/media/library?kind=films');
     assert.deepEqual(await page.locator('.poster-grid a').allTextContents(), ['Alpha', 'Zulu']);
     assert.equal(await page.locator('.poster-grid a').first().getAttribute('href'), 'play?id=film4');
+    await page.getByRole('link', { name: 'Alpha' }).click();
+    await video.evaluate(el => el.pause());
+    await connectScreen();
+    await expectScreen('idle');
+    await video.evaluate(el => el.play());
+    await expectScreen('playing');
+    await video.evaluate(el => {
+      window.screenEvents = [];
+      el.dispatchEvent(new Event('waiting'));
+      el.dispatchEvent(new Event('stalled'));
+    });
+    await page.waitForFunction(() => window.screenEvents.length >= 2);
+    assert.ok(await page.evaluate(() => window.screenEvents.every(state => state === 'playing')));
+    await video.evaluate(el => el.pause());
+    await expectScreen('idle');
+    await video.evaluate(el => el.play());
+    await expectScreen('playing');
+    await page.evaluate(() => window.dispatchEvent(new Event('pagehide')));
+    await expectScreen('idle');
 
     await page.goto(site + folder);
     assert.deepEqual(await page.locator('.poster-grid a').allTextContents(),
@@ -213,7 +252,7 @@ const progressKey = (account, id) => 'shizzi-plus-progress:' + JSON.stringify([p
     await groupLookup;
     assert.equal(await next.count(), 0);
     assert.deepEqual(errors, []);
-    console.log('Passed in Chromium: natural order; mixed episode names; direct folder and player links; series scope; playback choice; fullscreen; lookup failure; per-account resume.');
+    console.log('Passed in Chromium: playback screen state, buffering, pause, fullscreen, end, exit, episode order and choices, lookup failure, per-account resume.');
   } finally {
     await browser.close();
   }

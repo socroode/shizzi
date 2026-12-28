@@ -9,16 +9,22 @@ internal object LocalMediaWebSupport {
     fun shouldKeepNetworkAvailable(hasWifiTransport: Boolean): Boolean =
         hasWifiTransport
 
-    fun isMediaPage(url: String?, routerHost: String): Boolean {
-        val page = url?.let { runCatching { URI(it) }.getOrNull() } ?: return false
+    private fun portalPath(url: String?, routerHost: String): String? {
+        val page = url?.let { runCatching { URI(it) }.getOrNull() } ?: return null
         if (page.scheme != "https" || page.host != routerHost || page.userInfo != null ||
             (page.port != -1 && page.port != 443)
-        ) return false
-        return when (page.rawPath) {
+        ) return null
+        return page.rawPath
+    }
+
+    fun isPlayerPage(url: String?, routerHost: String): Boolean =
+        portalPath(url, routerHost) == "/media/play"
+
+    fun isMediaPage(url: String?, routerHost: String): Boolean =
+        when (portalPath(url, routerHost)) {
             "/media", "/media/", "/media/index.html", "/media/library", "/media/play" -> true
             else -> false
         }
-    }
 
     fun scriptForPage(
         url: String?,

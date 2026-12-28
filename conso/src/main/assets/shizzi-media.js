@@ -244,12 +244,32 @@
     window.addEventListener('pagehide', savePosition);
   }
 
+  function followVideoPlayback(video) {
+    let port = null;
+    function report() {
+      // A video waiting for more data is still playing from the viewer's perspective.
+      const active = video.isConnected && !video.paused && !video.ended && !video.error;
+      if (port) port.postMessage(active ? 'playing' : 'idle');
+    }
+    window.addEventListener('message', event => {
+      if (event.data !== 'shizzi-video-screen' || event.ports.length !== 1) return;
+      if (port) port.close();
+      port = event.ports[0];
+      report(); // Autoplay can start before Android connects.
+    });
+    ['play', 'playing', 'waiting', 'stalled', 'pause', 'ended', 'emptied', 'error']
+      .forEach(type => video.addEventListener(type, report));
+    window.addEventListener('pagehide', () => { if (port) port.postMessage('idle'); });
+    window.addEventListener('pageshow', report);
+  }
+
   if (pageUrl.pathname !== playerPath) {
     sortCatalog();
     return;
   }
 
   const video = document.querySelector('.player video');
+  if (video) followVideoPlayback(video);
   const id = pageUrl.searchParams.get('id');
   if (!video || !id) return;
   rememberPosition(video, id).catch(() => {});
